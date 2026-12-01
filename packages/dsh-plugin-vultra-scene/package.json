@@ -1,0 +1,7 @@
+{
+  "name": "@openkylin-xr/dsh-plugin-vultra-scene",
+  "version": "1.0.0-alpha.0",
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "description": "Spatial choreography, A2XRUI widget lifecycle, and 3D companion (xr-agent-avatar) state orchestration"
+}

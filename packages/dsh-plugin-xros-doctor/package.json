@@ -1,0 +1,7 @@
+{
+  "name": "@openkylin-xr/dsh-plugin-xros-doctor",
+  "version": "1.0.0-alpha.0",
+  "type": "module",
+  "license": "GPL-3.0-or-later",
+  "description": "dsh-goal driven sensor, thermal, frame-pacing, and memory self-healing micro-cards"
+}

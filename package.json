@@ -1,0 +1,13 @@
+{
+  "name": "@openkylin-xr/xr-agent-dsh",
+  "version": "1.0.0-alpha.0",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "description": "Managed @deepseek-ai/dsh xros profile and typed Cordis plugin workspace for openKylin XR 1.0 (\u77e5\u5fae \u00b7 Cortex)",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
