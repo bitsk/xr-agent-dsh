@@ -16,6 +16,6 @@ for (const name of ['package.json', 'cordis.patch.yml']) {
   await copyFile(join(root, 'profiles', 'xros', name), join(profile, name));
 }
 for (const plugin of ['dsh-xros-bridge', 'dsh-plugin-vultra-scene', 'dsh-plugin-aether-theme',
-  'dsh-plugin-xros-session', 'dsh-plugin-xros-doctor']) {
+  'dsh-plugin-xros-session', 'dsh-plugin-xros-doctor', 'dsh-plugin-synapse']) {
   await symlink(join(root, 'packages', plugin), join(modules, plugin), 'dir');
 }

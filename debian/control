@@ -1,0 +1,13 @@
+Source: xr-agent-dsh
+Section: utils
+Priority: optional
+Maintainer: openKylin XR SIG <xr@lists.openkylin.top>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+
+Package: xr-agent-dsh
+Architecture: all
+Depends: ${misc:Depends}, nodejs (>= 22), xr-synapse
+Description: Managed Lumen spatial DSH profile and Cordis plugins
+ Provides the xros profile and five typed plugins for the DSH runtime.

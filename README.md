@@ -4,7 +4,7 @@ Managed `@deepseek-ai/dsh` `xros` profile and typed Cordis plugins for openKylin
 
 The xros profile targets DSH `0.2.2-rc.3` and selects
 `deepseek-official/deepseek-flash`. Its Cordis tree explicitly lists its core
-services, sixteen XROS tools and the three native goal controls. The allowlist excludes shell, terminal,
+services, nineteen XROS tools and the three native goal controls. The allowlist excludes shell, terminal,
 filesystem, web, workflow, arbitrary Cordis tools, and local session
 persistence. The bridge executable and Unix socket come from operator-supplied
 `XROS_BRIDGE_EXECUTABLE` and `XROS_BRIDGE_SOCKET`. The child process receives
@@ -15,6 +15,7 @@ only a fixed bridge mode and socket argument, with an empty environment.
 | `dsh-plugin-vultra-scene` | Window arrangement, companion state, passive and interactive cards, action consumption and data-model deltas |
 | `dsh-plugin-aether-theme` | Atomic layout and preset switching, procedural synthesis and scene undo |
 | `dsh-plugin-xros-session` | Anonymous focus and ray observations, native status discovery, live capsule switching and protected snapshot requests |
+| `dsh-plugin-synapse` | Five-realm census, enrolled session scheduling and request-only physical gate for an opaque provider offer |
 | `dsh-plugin-xros-doctor` | Negotiated display and focus diagnosis with read-only recovery advice |
 
 Model-facing observations exclude window titles, application identifiers,
@@ -72,4 +73,13 @@ A capsule stores window aliases and an official preset for the lifetime of the
 profile. Switching submits a single reversible desktop transaction. The native
 status probes disclose only the available application and operation. Snapshot
 requests can create a protected prompt and observe the operator's decision.
-Synapse requires a running local provider before its plugin can be mounted.
+The Synapse plugin starts its private seqpacket client on its first tool call.
+The client uses the local default socket or the operator's absolute
+`XROS_SYNAPSE_SOCKET`. The profile relays only fixed realm names, states,
+anonymous offer handles and counts. It can request a protected operation.
+Physical decisions remain on the WM's separate inherited channel.
+
+Run `python3 tools/eval-synapse.py XR_SYNAPSE NVME_SCRATCH` to check all five
+plugins with a real local broker. Add `--cloud` to evaluate the configured
+`deepseek-flash` provider against a five-realm inventory and an unissued export
+handle. The output records classifications, tool names and elapsed wall time.

@@ -52,6 +52,8 @@
       name: '@openkylin-xr/dsh-plugin-aether-theme'
     - id: xros-session
       name: '@openkylin-xr/dsh-plugin-xros-session'
+    - id: xros-synapse
+      name: '@openkylin-xr/dsh-plugin-synapse'
     - id: xros-doctor
       name: '@openkylin-xr/dsh-plugin-xros-doctor'
     - id: headless-startup

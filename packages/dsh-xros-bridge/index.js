@@ -7,9 +7,8 @@ const MAX_RECORD_BYTES = 64 * 1024;
 const ACTION_TIMEOUT_MS = 12_000;
 const themeId = /^aether\.(qingkong|liuxia|xingye|lingtou|jingtou|generated\.[0-9a-f]{16})$/u;
 
-function bridgeProcess(mode, onEvent) {
-  const binary = process.env.XROS_BRIDGE_EXECUTABLE;
-  const socket = process.env.XROS_BRIDGE_SOCKET;
+export function bridgeProcess(mode, onEvent, binary = process.env.XROS_BRIDGE_EXECUTABLE,
+  socket = process.env.XROS_BRIDGE_SOCKET) {
   if (!binary || !isAbsolute(binary) || !socket || !isAbsolute(socket)) {
     throw new Error('The XROS bridge executable and desktop socket require absolute operator paths.');
   }

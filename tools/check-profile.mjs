@@ -12,6 +12,9 @@ const expected = [
   'create_goal',
   'update_goal',
   'xros_recovery_advice',
+  'xros_synapse_status',
+  'xros_synapse_schedule',
+  'xros_synapse_request_gate',
   'xros_native_tools',
   'xros_companion_presence',
   'xros_show_controls',
@@ -59,6 +62,13 @@ async function inspect(installation, patch, checkMode) {
     assert.throws(() => call('xros_undo_scene', { approved: true }), /no arguments/u);
     await assert.rejects(call('xros_request_snapshot', { window: 'w1', approved: true }), /one window/u);
     await assert.rejects(call('xros_request_snapshot', { window: 'unissued' }), /window/iu);
+    await assert.rejects(call('xros_synapse_request_gate', { realm: 'phone', offer: 'fake', approved: true }), /contract/u);
+    await assert.rejects(call('xros_synapse_schedule', { realm: 'public', state: 'active' }), /contract/u);
+    if (process.env.XROS_SYNAPSE_SOCKET) {
+      const live = await call('xros_synapse_status', {});
+      assert.equal(live.realms.length, 5);
+      assert.deepEqual(await call('xros_synapse_request_gate', { realm: 'windows', offer: 'o' + '0'.repeat(48) }), { status: 'denied' });
+    }
     if (checkMode !== 'offline') {
       const scene = await call('xros_scene_context', {});
       const health = await call('xros_diagnose_scene', {});
@@ -110,7 +120,7 @@ async function inspect(installation, patch, checkMode) {
         profile: 'xros',
         model: selection.model,
         toolCount: expected.length,
-        invalidArgumentsRejected: 5,
+        invalidArgumentsRejected: 7,
         checkMode,
       }),
     );
@@ -146,6 +156,10 @@ if (process.argv[2] === '--inspect') {
       DSH_HOME: dshHome,
       DSH_TELEMETRY_DISABLED: '1',
     };
+    if (process.env.XROS_SYNAPSE_SOCKET && process.env.XROS_SYNAPSE_EXECUTABLE) {
+      env.XROS_SYNAPSE_SOCKET = resolve(process.env.XROS_SYNAPSE_SOCKET);
+      env.XROS_SYNAPSE_EXECUTABLE = await realpath(process.env.XROS_SYNAPSE_EXECUTABLE);
+    }
     const run = (binaryPath, args) => {
       const result = spawnSync(binaryPath, args, { cwd: trial, env, encoding: 'utf8', timeout: 20_000 });
       if (result.error) throw result.error;

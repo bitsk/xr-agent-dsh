@@ -3,5 +3,6 @@
   "version": "1.0.0-alpha.0",
   "type": "module",
   "license": "GPL-3.0-or-later",
-  "description": "Control plane for xr-synapse five-realm fusion bus (Waydroid, physical phone, cloud Android, LAN/remote Windows & macOS)"
+  "description": "Control plane for xr-synapse five-realm fusion bus (Waydroid, physical phone, cloud Android, LAN/remote Windows & macOS)",
+  "exports": "./index.js"
 }

@@ -1,0 +1,2 @@
+profiles packages usr/share/xr-agent-dsh
+tools/prepare-profile.mjs usr/share/xr-agent-dsh/tools
