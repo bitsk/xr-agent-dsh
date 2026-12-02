@@ -153,11 +153,14 @@ def command(wm, message):
     )
     if not output:
         raise RuntimeError("fixture stopped on " + message)
-    return json.loads(output) if message == "state" else output
+    return json.loads(output) if message in {"state", "finish-timing"} else output
 
 
 def trial(name, args, base, profile, env):
     target = Path(args.build_root) / "target/debug"
+    wm_fixture = (
+        args.build_root / "target" / args.wm_profile / "examples/cognitive_fixture"
+    )
     with tempfile.TemporaryDirectory(
         prefix="xr-eval-"
     ) as runtime, contextlib.ExitStack() as stack:
@@ -170,7 +173,7 @@ def trial(name, args, base, profile, env):
         )
         wm = stack.enter_context(
             process(
-                [target / "examples/cognitive_fixture", path]
+                [wm_fixture, path]
                 + (["no-view"] if name == "dsh_goal_diagnosis" else []),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -180,6 +183,43 @@ def trial(name, args, base, profile, env):
         )
         if not any(line.strip() == "ready" for line in wm.stdout):
             raise RuntimeError("WM failed")
+        bus = stack.enter_context(
+            process(
+                ["dbus-daemon", "--session", "--nofork", "--print-address=1"],
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+        )
+        bus_address = bus.stdout.readline().strip()
+        if not bus_address.startswith("unix:"):
+            raise RuntimeError("private desktop bus failed to start")
+        ui_env = dict(
+            env,
+            DBUS_SESSION_BUS_ADDRESS=bus_address,
+            XR_SYSTEM_UI_ISOLATED_BUS="1",
+            DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + str(Path(runtime) / "no-system-bus"),
+        )
+        system_ui = stack.enter_context(
+            process(
+                [
+                    target / "xr-system-ui",
+                    "run",
+                    "--socket",
+                    path,
+                    "--isolated-notifications",
+                ],
+                env=ui_env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        )
+        limit = time.monotonic() + 8
+        while command(wm, "state")["peers"] < 1:
+            if system_ui.poll() is not None or time.monotonic() >= limit:
+                raise RuntimeError("system shell did not register with WM")
+            time.sleep(0.02)
         surfaces = Surfaces(path)
         stack.callback(surfaces.sock.close)
         if name == "fullscreen_companion":
@@ -197,6 +237,7 @@ def trial(name, args, base, profile, env):
         before = command(wm, "state")
         observed = {}
         if name == "offline":
+            command(wm, "start-timing")
             subprocess.run(
                 [
                     "node",
@@ -212,12 +253,16 @@ def trial(name, args, base, profile, env):
             after = command(wm, "state")
             assert after["fds"] == before["fds"] and after["peers"] == before["peers"]
             return dict(
-                fds=after["fds"] - before["fds"], peers=after["peers"] - before["peers"]
+                fds=after["fds"] - before["fds"],
+                peers=after["peers"] - before["peers"],
+                wm_cpu=command(wm, "finish-timing"),
             )
         calls = {}
         completed = []
         states = {}
         first_per_tool = {}
+        call_counts = {}
+        rejected_counts = {}
         rejected = 0
         first_tool = None
         finish = False
@@ -277,8 +322,10 @@ def trial(name, args, base, profile, env):
                         and result.get("applied") is not False
                         and not result.get("rejection")
                     )
+                    call_counts[tool] = call_counts.get(tool, 0) + 1
                     first_per_tool.setdefault(tool, valid)
                     if not valid:
+                        rejected_counts[tool] = rejected_counts.get(tool, 0) + 1
                         rejected += 1
                         continue
                     if first_tool is None:
@@ -352,6 +399,8 @@ def trial(name, args, base, profile, env):
                     if tool == "xros_diagnose_scene":
                         observed["display"] = result.get("displayNegotiated")
         status = p.wait(timeout=5)
+        if system_ui.poll() is not None:
+            raise RuntimeError("system shell exited during evaluation")
         after = command(wm, "state")
         layout = observed.get("layout", {})
         a_before = next(w for w in before["windows"] if w[0] == "a")
@@ -402,6 +451,16 @@ def trial(name, args, base, profile, env):
             rejected=rejected,
             first_attempts=len(first_per_tool),
             first_accepted=sum(first_per_tool.values()),
+            tool_outcomes={
+                t: {
+                    "calls": n,
+                    "rejected": rejected_counts.get(t, 0),
+                    "first_accepted": first_per_tool[t],
+                }
+                for t, n in call_counts.items()
+                if (t.startswith("xros_") and t.isidentifier())
+                or t in {"create_goal", "get_goal", "update_goal"}
+            },
             completed_tools=[
                 t
                 for t in completed
@@ -439,6 +498,7 @@ def main():
     parser.add_argument("build_root", type=Path)
     parser.add_argument("--dsh", default=shutil.which("dsh"))
     parser.add_argument("--scenario", choices=[*PROMPTS, "offline"], required=True)
+    parser.add_argument("--wm-profile", choices=["debug", "release"], default="debug")
     parser.add_argument("--repeats", type=int, default=3)
     args = parser.parse_args()
     args.build_root = args.build_root.resolve()

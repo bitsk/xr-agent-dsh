@@ -51,8 +51,8 @@ isolated desktop socket. Keep credential paths in the launcher environment.
 ## Isolated desktop evaluation
 
 Build the `cognitive_fixture` example in the hyperspace-wm crate, the
-`xr-agxrui-bridge` executable and `xr-dock` into the shared debug target.
-The fixture uses three real sealed SHM surfaces and a private controller seat.
+`xr-agxrui-bridge`, `xr-system-ui` and `xr-dock` executables into the shared debug target.
+The system shell joins an isolated session bus. The fixture uses three real sealed SHM surfaces and a private controller seat.
 The XR process receives operator input on inherited stdin. DSH only has its
 normal bridge socket. Fullscreen and field-of-view changes advance after
 scene observations so the model can see each transition.
