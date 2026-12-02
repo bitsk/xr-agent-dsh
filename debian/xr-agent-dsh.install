@@ -1,2 +1,4 @@
 profiles packages usr/share/xr-agent-dsh
 tools/prepare-profile.mjs usr/share/xr-agent-dsh/tools
+bin/xr-zhiwei usr/bin
+share/org.openkylin.Zhiwei.desktop usr/share/applications

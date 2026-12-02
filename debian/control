@@ -8,6 +8,6 @@ Rules-Requires-Root: no
 
 Package: xr-agent-dsh
 Architecture: all
-Depends: ${misc:Depends}, nodejs (>= 22), xr-synapse
+Depends: ${misc:Depends}, nodejs (>= 22), xr-synapse, python3-gi, gir1.2-gtk-3.0, xr-agxrui-bridge
 Description: Managed Lumen spatial DSH profile and Cordis plugins
  Provides the xros profile and five typed plugins for the DSH runtime.

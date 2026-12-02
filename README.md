@@ -83,3 +83,14 @@ Run `python3 tools/eval-synapse.py XR_SYNAPSE NVME_SCRATCH` to check all five
 plugins with a real local broker. Add `--cloud` to evaluate the configured
 `deepseek-flash` provider against a five-realm inventory and an unissued export
 handle. The output records classifications, tool names and elapsed wall time.
+
+The installed 知微 capsule opens from the Dock, the rendered companion or a
+half-second hold of the controller Back button. The four intent chips and
+text entry submit to the managed xros DSH socket. While the capsule is open
+its A2XRUI status card follows the companion. Speech uses PipeWire and an
+optional local Vosk Chinese model in `/usr/share/vosk/models/cn` with the
+Python vosk module. Holding the microphone button records at most 15 seconds
+in memory. Only the transcript goes to the managed agent. On installations
+without that model, the capsule shows the text and chip alternatives.
+`xr-zhiwei --status` reports capability and current listening/working state
+without opening a window or recording audio.
