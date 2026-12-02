@@ -168,7 +168,9 @@ if (process.argv[2] === '--inspect') {
       }
       return result.stdout;
     };
-    run(process.execPath, [join(root, 'tools/prepare-profile.mjs'), dshHome]);
+    run(process.execPath, [join(root, 'tools/prepare-profile.mjs'), dshHome, resolve(binary)]);
+    const scope = join(dshHome, 'profiles/xros/node_modules/@deepseek-ai');
+    assert.equal(await realpath(scope), await realpath(join(installation, 'node_modules/@deepseek-ai')));
     const dump = run(resolve(binary), ['--profile', 'xros', '--dump-config']);
     assert.match(dump, /model: deepseek-flash/u);
     assert.doesNotMatch(dump, /dsh-(?:base|tool-(?:bash|pwsh|fs|web|workflow|cordis)|terminal)/u);
