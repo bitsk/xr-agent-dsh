@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { appliedResult, compileLayout, layoutSchema, register } from '../dsh-xros-bridge/index.js';
+import {
+  appliedResult,
+  compileLayout,
+  layoutSchema,
+  noArguments,
+  register,
+} from '../dsh-xros-bridge/index.js';
 
 export const name = 'xros-vultra-scene';
 export const inject = ['tools', 'xrosBridge'];
@@ -12,9 +18,14 @@ const parameters = {
 };
 
 function statusText(args) {
-  if (typeof args?.status !== 'string' || Object.keys(args).length !== 1
-      || args.status.trim() === '' || [...args.status].length > 128 || Buffer.byteLength(args.status) > 256
-      || /\p{Cc}/u.test(args.status)) {
+  if (
+    typeof args?.status !== 'string' ||
+    Object.keys(args).length !== 1 ||
+    args.status.trim() === '' ||
+    [...args.status].length > 128 ||
+    Buffer.byteLength(args.status) > 256 ||
+    /\p{Cc}/u.test(args.status)
+  ) {
     throw new Error('Status must be one bounded line of plain text.');
   }
   return args.status;
@@ -23,34 +34,158 @@ function statusText(args) {
 export function apply(ctx) {
   const bridge = ctx.get('xrosBridge');
   register(ctx, {
+    name: 'xros_companion_presence',
+    description: 'Dock the companion, indicate an observed window, or show task progress.',
+    parameters: {
+      type: 'object',
+      properties: {
+        state: { enum: ['docked', 'deictic', 'working'] },
+        window: { type: 'string' },
+        progress_percent: { type: 'integer', minimum: 0, maximum: 100 },
+      },
+      required: ['state'],
+      additionalProperties: false,
+    },
+    result: appliedResult,
+    execute(args, { signal }) {
+      let payload;
+      if (args.state === 'docked' && Object.keys(args).length === 1) payload = { state: 'docked' };
+      else if (
+        args.state === 'deictic' &&
+        typeof args.window === 'string' &&
+        Object.keys(args).length === 2
+      )
+        payload = { state: 'deictic', target: bridge.resolveWindows([args.window])[0] };
+      else if (
+        args.state === 'working' &&
+        Number.isInteger(args.progress_percent) &&
+        args.progress_percent >= 0 &&
+        args.progress_percent <= 100 &&
+        Object.keys(args).length === 2
+      )
+        payload = { ...args };
+      else throw new Error('Invalid companion state arguments.');
+      return bridge.send('AG_XRUI_COMPANION_PRESENCE', payload, signal);
+    },
+  });
+  register(ctx, {
+    name: 'xros_show_controls',
+    description: 'Create an interactive workspace card with Apply, Enabled, Level and Mode controls.',
+    parameters: noArguments,
+    result: appliedResult,
+    execute: (_args, { signal }) =>
+      bridge.send(
+        'AG_XRUI_SURFACE_UPSERT',
+        {
+          surface_id: 'xros-controls',
+          material: 'lumen.mist_card',
+          size_preset: 'action_sheet',
+          ttl_ms: 120000,
+          widgets: [
+            { kind: 'spatial_button', label: 'Apply', action: 'apply', hit_deg: 2.4 },
+            {
+              kind: 'toggle_pill',
+              label: 'Enabled',
+              action: 'enabled',
+              binding: 'enabled',
+              hit_deg: 2.4,
+            },
+            {
+              kind: 'precision_slider',
+              label: 'Level',
+              action: 'level',
+              binding: 'level',
+              min: 0,
+              max: 100,
+              step: 5,
+              hit_deg: 2.4,
+            },
+            {
+              kind: 'option_carousel',
+              label: 'Mode',
+              action: 'mode',
+              binding: 'mode',
+              options: ['read', 'work'],
+              hit_deg: 2.4,
+            },
+          ],
+          data_model: { enabled: false, level: 50, mode: 'read' },
+        },
+        signal,
+      ),
+  });
+  register(ctx, {
+    name: 'xros_consume_events',
+    description:
+      'Consume pending native control actions and approval notifications. Apply user changes to this card.',
+    parameters: noArguments,
+    result: {
+      type: 'object',
+      properties: { events: { type: 'array' }, updated: appliedResult },
+      required: ['events'],
+    },
+    async execute(_args, { signal }) {
+      const events = bridge.takeEvents();
+      const values = new Map(
+        events
+          .filter((e) => e.kind === 'widget_action' && e.action !== 'apply')
+          .map((e) => [e.action, e.value]),
+      );
+      if (!values.size) return { events };
+      const patch = [...values].map(([key, value]) => ({
+        op: 'replace',
+        path: '/data_model/' + key,
+        value,
+      }));
+      const updated = await bridge.send(
+        'AG_XRUI_DATA_MODEL_DELTA',
+        { surface_id: 'xros-controls', patch },
+        signal,
+      );
+      return { events, updated };
+    },
+  });
+  register(ctx, {
     name: 'xros_apply_layout',
-    description: 'Arrange observed window handles with a named ergonomic layout. The order follows the template.',
+    description:
+      'Arrange observed window handles with a named ergonomic layout. The order follows the template.',
     parameters: layoutSchema(),
     result: appliedResult,
-    execute: (args, { signal }) => bridge.send('AG_XRUI_LAYOUT_INTENT', compileLayout(bridge, args), signal),
+    execute: (args, { signal }) =>
+      bridge.send('AG_XRUI_LAYOUT_INTENT', compileLayout(bridge, args), signal),
   });
   register(ctx, {
     name: 'xros_show_status',
     description: 'Show a passive status card in the current spatial scene for ten seconds.',
     parameters,
     result: appliedResult,
-    execute: (args, { signal }) => bridge.send('AG_XRUI_SURFACE_UPSERT', {
-      surface_id: panel,
-      material: 'lumen.mist_card',
-      size_preset: 'glance_card',
-      ttl_ms: 10_000,
-      widgets: [{ kind: 'status_chip', binding: 'status' }],
-      data_model: { status: statusText(args) },
-    }, signal),
+    execute: (args, { signal }) =>
+      bridge.send(
+        'AG_XRUI_SURFACE_UPSERT',
+        {
+          surface_id: panel,
+          material: 'lumen.mist_card',
+          size_preset: 'glance_card',
+          ttl_ms: 10_000,
+          widgets: [{ kind: 'status_chip', binding: 'status' }],
+          data_model: { status: statusText(args) },
+        },
+        signal,
+      ),
   });
   register(ctx, {
     name: 'xros_update_status',
     description: 'Update the live status card value while preserving its pose and size.',
     parameters,
     result: appliedResult,
-    execute: (args, { signal }) => bridge.send('AG_XRUI_DATA_MODEL_DELTA', {
-      surface_id: panel,
-      patch: [{ op: 'replace', path: '/data_model/status', value: statusText(args) }],
-    }, signal),
+    execute: (args, { signal }) =>
+      bridge.send(
+        'AG_XRUI_DATA_MODEL_DELTA',
+        {
+          surface_id: panel,
+          patch: [{ op: 'replace', path: '/data_model/status', value: statusText(args) }],
+        },
+        signal,
+      ),
   });
 }

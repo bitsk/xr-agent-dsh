@@ -8,15 +8,33 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const expected = [
-  'xros_apply_layout', 'xros_apply_layout_theme', 'xros_diagnose_scene',
-  'xros_scene_context', 'xros_show_status', 'xros_undo_scene', 'xros_update_status',
+  'get_goal',
+  'create_goal',
+  'update_goal',
+  'xros_recovery_advice',
+  'xros_native_tools',
+  'xros_companion_presence',
+  'xros_show_controls',
+  'xros_consume_events',
+  'xros_synthesize_theme',
+  'xros_request_snapshot',
+  'xros_save_capsule',
+  'xros_switch_capsule',
+  'xros_apply_layout',
+  'xros_apply_layout_theme',
+  'xros_diagnose_scene',
+  'xros_scene_context',
+  'xros_show_status',
+  'xros_undo_scene',
+  'xros_update_status',
 ];
 const root = fileURLToPath(new URL('../', import.meta.url));
 
 async function inspect(installation, patch, checkMode) {
   const { runProfile } = await import(pathToFileURL(join(installation, 'lib/profile-boot.js')));
-  const { createLaunchEnvironmentSnapshot } = await import(pathToFileURL(join(installation,
-    'node_modules/@deepseek-ai/dsh-launch-environment/lib/index.js')));
+  const { createLaunchEnvironmentSnapshot } = await import(
+    pathToFileURL(join(installation, 'node_modules/@deepseek-ai/dsh-launch-environment/lib/index.js'))
+  );
   const { ctx, shutdown } = await runProfile({
     profile: 'xros',
     environment: createLaunchEnvironmentSnapshot([]),
@@ -26,13 +44,21 @@ async function inspect(installation, patch, checkMode) {
   try {
     const tools = ctx.get('tools');
     const selection = ctx.get('agentDefaultModel').currentSelection();
-    assert.deepEqual(tools.definitions().map(tool => tool.name).sort(), expected);
+    assert.deepEqual(
+      tools
+        .definitions()
+        .map((tool) => tool.name)
+        .sort(),
+      expected.toSorted(),
+    );
     assert.deepEqual(selection, { provider: 'deepseek-official', model: 'deepseek-flash' });
     const signal = AbortSignal.timeout(12_000);
     const call = (name, args) => tools.get(name).execute(args, { signal });
     assert.throws(() => call('xros_apply_layout', { template: '../bash' }), /typed contract/u);
     assert.throws(() => call('xros_show_status', { status: 'two\nlines' }), /bounded line/u);
     assert.throws(() => call('xros_undo_scene', { approved: true }), /no arguments/u);
+    await assert.rejects(call('xros_request_snapshot', { window: 'w1', approved: true }), /one window/u);
+    await assert.rejects(call('xros_request_snapshot', { window: 'unissued' }), /window/iu);
     if (checkMode !== 'offline') {
       const scene = await call('xros_scene_context', {});
       const health = await call('xros_diagnose_scene', {});
@@ -41,13 +67,53 @@ async function inspect(installation, patch, checkMode) {
       assert.equal(scene.focus !== null, health.focusAvailable);
     }
     if (checkMode === 'widgets') {
+      const bridge = ctx.get('xrosBridge');
+      const scene = await bridge.scene(signal);
+      assert.ok(scene.windows.length >= 2);
+      for (const [slot, preset, window] of [
+        ['reading', 'liuxia', scene.windows[0]],
+        ['desk', 'xingye', scene.windows[1]],
+      ]) {
+        assert.deepEqual(
+          await call('xros_save_capsule', {
+            slot,
+            preset,
+            windows: [window],
+            template: 'focus_reading',
+            distance_m: 1.8,
+            pitch_deg: 0,
+          }),
+          { applied: true },
+        );
+      }
+      for (const [slot, theme] of [
+        ['reading', 'aether.liuxia'],
+        ['desk', 'aether.xingye'],
+        ['reading', 'aether.liuxia'],
+      ]) {
+        assert.deepEqual(await call('xros_switch_capsule', { slot }), { applied: true });
+        assert.equal((await bridge.scene(signal)).theme, theme);
+      }
+      const start = performance.now();
+      assert.deepEqual(await call('xros_synthesize_theme', { hue: 225, altitude: 22 }), {
+        applied: true,
+      });
+      const elapsed = performance.now() - start;
+      assert.ok(elapsed < 100, 'Local procedural theme transaction took ' + elapsed + ' ms');
+      assert.match((await bridge.scene(signal)).theme, /^aether[.]generated[.][0-9a-f]{16}$/u);
+      console.log(JSON.stringify({ capsuleSwitches: 3, localThemeMs: elapsed }));
       assert.deepEqual(await call('xros_show_status', { status: 'Lumen check' }), { applied: true });
       assert.deepEqual(await call('xros_update_status', { status: 'Lumen updated' }), { applied: true });
     }
-    console.log(JSON.stringify({
-      profile: 'xros', model: selection.model, toolCount: expected.length,
-      invalidArgumentsRejected: 3, checkMode,
-    }));
+    console.log(
+      JSON.stringify({
+        profile: 'xros',
+        model: selection.model,
+        toolCount: expected.length,
+        invalidArgumentsRejected: 5,
+        checkMode,
+      }),
+    );
   } finally {
     await shutdown.shutdown(0);
   }
@@ -57,9 +123,16 @@ if (process.argv[2] === '--inspect') {
   await inspect(process.argv[3], process.argv[4], process.argv[5]);
 } else {
   const [binary, scratch, bridge, socket, widgets, ...extra] = process.argv.slice(2);
-  if (!binary || !scratch || Boolean(bridge) !== Boolean(socket)
-      || (widgets !== undefined && widgets !== '--widgets') || extra.length) {
-    throw new Error('Usage: node tools/check-profile.mjs DSH_BIN NVME_SCRATCH_DIR [BRIDGE_BIN ISOLATED_SOCKET [--widgets]]');
+  if (
+    !binary ||
+    !scratch ||
+    Boolean(bridge) !== Boolean(socket) ||
+    (widgets !== undefined && widgets !== '--widgets') ||
+    extra.length
+  ) {
+    throw new Error(
+      'Usage: node tools/check-profile.mjs DSH_BIN NVME_SCRATCH_DIR [BRIDGE_BIN ISOLATED_SOCKET [--widgets]]',
+    );
   }
   const installation = dirname(dirname(await realpath(binary)));
   const manifest = JSON.parse(await readFile(join(installation, 'package.json'), 'utf8'));
@@ -87,15 +160,23 @@ if (process.argv[2] === '--inspect') {
     assert.doesNotMatch(dump, /dsh-(?:base|tool-(?:bash|pwsh|fs|web|workflow|cordis)|terminal)/u);
     assert.match(run(resolve(binary), ['--profile', 'xros', '--', '--help']), /--json/u);
     const patch = join(trial, 'offline-audit.yml');
-    await writeFile(patch, '- id: headless-runner\n  disabled: true\n- id: headless-startup\n  disabled: true\n');
+    await writeFile(
+      patch,
+      '- id: headless-runner\n  disabled: true\n- id: headless-startup\n  disabled: true\n',
+    );
     if (bridge) {
       env.XROS_BRIDGE_EXECUTABLE = await realpath(bridge);
       env.XROS_BRIDGE_SOCKET = resolve(socket);
     }
-    process.stdout.write(run(process.execPath, [
-      join(root, 'tools/check-profile.mjs'),
-      '--inspect', installation, patch, widgets ? 'widgets' : bridge ? 'scene' : 'offline',
-    ]));
+    process.stdout.write(
+      run(process.execPath, [
+        join(root, 'tools/check-profile.mjs'),
+        '--inspect',
+        installation,
+        patch,
+        widgets ? 'widgets' : bridge ? 'scene' : 'offline',
+      ]),
+    );
   } finally {
     await rm(trial, { recursive: true });
   }

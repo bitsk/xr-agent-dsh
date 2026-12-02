@@ -4,7 +4,7 @@ Managed `@deepseek-ai/dsh` `xros` profile and typed Cordis plugins for openKylin
 
 The xros profile targets DSH `0.2.2-rc.3` and selects
 `deepseek-official/deepseek-flash`. Its Cordis tree explicitly lists its core
-services and seven XROS tools. The allowlist excludes shell, terminal,
+services, sixteen XROS tools and the three native goal controls. The allowlist excludes shell, terminal,
 filesystem, web, workflow, arbitrary Cordis tools, and local session
 persistence. The bridge executable and Unix socket come from operator-supplied
 `XROS_BRIDGE_EXECUTABLE` and `XROS_BRIDGE_SOCKET`. The child process receives
@@ -12,10 +12,10 @@ only a fixed bridge mode and socket argument, with an empty environment.
 
 | Plugin | Mounted tools |
 | --- | --- |
-| `dsh-plugin-vultra-scene` | Reversible window arrangement, passive status card and data-model update |
-| `dsh-plugin-aether-theme` | One-transaction official theme and layout changes, plus scene undo |
-| `dsh-plugin-xros-session` | Anonymous window handles, focus, pointing candidates and current theme |
-| `dsh-plugin-xros-doctor` | Read-only negotiated-display, window-count and focus status |
+| `dsh-plugin-vultra-scene` | Window arrangement, companion state, passive and interactive cards, action consumption and data-model deltas |
+| `dsh-plugin-aether-theme` | Atomic layout and preset switching, procedural synthesis and scene undo |
+| `dsh-plugin-xros-session` | Anonymous focus and ray observations, native status discovery, live capsule switching and protected snapshot requests |
+| `dsh-plugin-xros-doctor` | Negotiated display and focus diagnosis with read-only recovery advice |
 
 Model-facing observations exclude window titles, application identifiers,
 native surface identifiers, pixel coordinates, raw bridge errors and
@@ -48,7 +48,28 @@ reference. The `credentials` row uses DSH's native provider. Live evaluation
 should use that provider directly, a separate disposable workspace, and an
 isolated desktop socket. Keep credential paths in the launcher environment.
 
-L5.4 remaining work includes the live Synapse provider, settings and native
-application control, capsule HMR, cognitive slice deployment and controlled
-`dsh-goal` diagnosis. The Synapse package remains unmounted until its real
-provider exists. See the [L5.2 through L5.5 contract](../openkylin-xr-1.0-lumen/docs/ag-xrui-and-dsh.md).
+## Isolated desktop evaluation
+
+Build the `cognitive_fixture` example in the hyperspace-wm crate, the
+`xr-agxrui-bridge` executable and `xr-dock` into the shared debug target.
+The fixture uses three real sealed SHM surfaces and a private controller seat.
+The XR process receives operator input on inherited stdin. DSH only has its
+normal bridge socket. Fullscreen and field-of-view changes advance after
+scene observations so the model can see each transition.
+
+```sh
+/usr/bin/python3 tools/eval-desktop.py "$LUMEN_BUILD_ROOT" --scenario offline --repeats 1
+/usr/bin/python3 tools/eval-desktop.py "$LUMEN_BUILD_ROOT" --scenario multisurface_deixis --repeats 3
+```
+
+Use `--help` for the full scenario list. The cloud runner uses DSH's own
+credential loader, a private disposable profile and a ten-minute deadline per
+trial. It retains only classifications, tool names and event timings. The
+headless events expose step start and tool completion. Token TTFT is unavailable.
+Latency observations do not affect trial outcomes.
+
+A capsule stores window aliases and an official preset for the lifetime of the
+profile. Switching submits a single reversible desktop transaction. The native
+status probes disclose only the available application and operation. Snapshot
+requests can create a protected prompt and observe the operator's decision.
+Synapse requires a running local provider before its plugin can be mounted.
