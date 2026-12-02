@@ -237,6 +237,20 @@ def trial(name, args, base, profile, env):
         before = command(wm, "state")
         observed = {}
         if name == "offline":
+            with contextlib.ExitStack() as taps:
+                for _ in range(2):
+                    tap = taps.enter_context(
+                        process(
+                            [target / "xr-agxrui-bridge", "scene", path],
+                            env=env,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL,
+                            text=True,
+                        )
+                    )
+                    record = tap.stdout.readline()
+                    if not record or json.loads(record).get("operation") != "deixis":
+                        raise RuntimeError("concurrent semantic subscriptions failed")
             command(wm, "start-timing")
             subprocess.run(
                 [
