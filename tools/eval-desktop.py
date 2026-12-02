@@ -297,6 +297,17 @@ def trial(name, args, base, profile, env):
                         start = time.monotonic_ns()
                     if event["type"] == "tool_call":
                         calls[event["callId"]] = event["tool"]
+                        if (
+                            event["tool"] == "xros_apply_layout_theme"
+                            and name == "multisurface_deixis"
+                        ):
+                            intent = event.get("input", {})
+                            observed["matched_ray"] = (
+                                intent.get("template") == "focus_reading"
+                                and len(intent.get("windows", [])) == 1
+                                and intent["windows"][0] in observed.get("aim", [])
+                                and intent["windows"][0] != observed.get("focus")
+                            )
                         if event["tool"] == "xros_companion_presence":
                             states[event["callId"]] = event.get("input", {}).get(
                                 "state"
@@ -356,6 +367,19 @@ def trial(name, args, base, profile, env):
                     if tool == "xros_show_controls" and name == "interactive_widget":
                         for idx in [1, 2]:
                             command(wm, "click xros-controls:control:" + str(idx))
+                        with process(
+                            [target / "xr-agxrui-bridge", "scene", path],
+                            env=env,
+                            stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL,
+                            text=True,
+                        ) as tap:
+                            row = tap.stdout.readline()
+                            if row:
+                                hits = json.loads(row)["parameters"]["ray_targets"]
+                                observed["widget_hit_readable"] = any(
+                                    hit["target_kind"] == "widget" for hit in hits
+                                )
                     if tool == "xros_consume_events":
                         events = result.get("events", [])
                         if result.get("updated", {}).get("applied"):
@@ -413,12 +437,14 @@ def trial(name, args, base, profile, env):
             and after["theme"] == before["theme"]
             and dx == 0
             and "xros_undo_scene" in completed,
-            "multisurface_deixis": bool(observed.get("aim"))
+            "multisurface_deixis": observed.get("matched_ray", False)
+            and bool(observed.get("aim"))
             and observed.get("focus") not in observed.get("aim", [])
             and a_after != a_before
             and after["theme"] == "aether.liuxia"
             and dx == 0,
-            "interactive_widget": observed.get("controls") == {"enabled", "level"},
+            "interactive_widget": observed.get("controls") == {"enabled", "level"}
+            and observed.get("widget_hit_readable", False),
             "physical_tier_2_approval": bool(
                 observed.get("pending")
                 and observed.get("pre_click_clear")
@@ -451,6 +477,11 @@ def trial(name, args, base, profile, env):
             rejected=rejected,
             first_attempts=len(first_per_tool),
             first_accepted=sum(first_per_tool.values()),
+            **(
+                {"matched_nonfocused_ray": bool(observed.get("matched_ray"))}
+                if name == "multisurface_deixis"
+                else {}
+            ),
             tool_outcomes={
                 t: {
                     "calls": n,
