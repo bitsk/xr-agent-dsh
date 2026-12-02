@@ -157,7 +157,7 @@ def command(wm, message):
 
 
 def trial(name, args, base, profile, env):
-    target = Path(args.build_root) / "target/debug"
+    target = Path(args.build_root) / "target" / args.wm_profile
     wm_fixture = (
         args.build_root / "target" / args.wm_profile / "examples/cognitive_fixture"
     )
@@ -201,6 +201,7 @@ def trial(name, args, base, profile, env):
             XR_SYSTEM_UI_ISOLATED_BUS="1",
             DBUS_SYSTEM_BUS_ADDRESS="unix:path=" + str(Path(runtime) / "no-system-bus"),
         )
+        ui_log = stack.enter_context(tempfile.TemporaryFile(mode="w+"))
         system_ui = stack.enter_context(
             process(
                 [
@@ -212,13 +213,14 @@ def trial(name, args, base, profile, env):
                 ],
                 env=ui_env,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stderr=ui_log,
             )
         )
         limit = time.monotonic() + 8
         while command(wm, "state")["peers"] < 1:
             if system_ui.poll() is not None or time.monotonic() >= limit:
-                raise RuntimeError("system shell did not register with WM")
+                ui_log.seek(0)
+                raise RuntimeError("system shell did not register with WM: " + ui_log.read()[-600:])
             time.sleep(0.02)
         surfaces = Surfaces(path)
         stack.callback(surfaces.sock.close)
@@ -379,7 +381,7 @@ def trial(name, args, base, profile, env):
                             ):
                                 observed["saw_restored"] = True
                     if tool == "xros_show_controls" and name == "interactive_widget":
-                        for idx in [1, 2]:
+                        for idx in [2, 3]:
                             command(wm, "click xros-controls:control:" + str(idx))
                         with process(
                             [target / "xr-agxrui-bridge", "scene", path],

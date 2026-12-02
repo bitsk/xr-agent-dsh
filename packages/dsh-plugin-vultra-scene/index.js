@@ -70,7 +70,7 @@ export function apply(ctx) {
   });
   register(ctx, {
     name: 'xros_show_controls',
-    description: 'Create an interactive workspace card with Apply, Enabled, Level and Mode controls.',
+    description: '显示中文阅读空间控制面板，调节阅读环境。',
     parameters: noArguments,
     result: appliedResult,
     execute: (_args, { signal }) =>
@@ -79,20 +79,21 @@ export function apply(ctx) {
         {
           surface_id: 'xros-controls',
           material: 'lumen.mist_card',
-          size_preset: 'action_sheet',
+          size_preset: 'inspector_panel',
           ttl_ms: 120000,
           widgets: [
-            { kind: 'spatial_button', label: 'Apply', action: 'apply', hit_deg: 2.4 },
+            { kind: 'label', text: '阅读空间 · 环境调节' },
+            { kind: 'spatial_button', label: '应用到工作区', action: 'apply', hit_deg: 2.4 },
             {
               kind: 'toggle_pill',
-              label: 'Enabled',
+              label: '专注阅读',
               action: 'enabled',
               binding: 'enabled',
               hit_deg: 2.4,
             },
             {
               kind: 'precision_slider',
-              label: 'Level',
+              label: '环境亮度',
               action: 'level',
               binding: 'level',
               min: 0,
@@ -102,14 +103,14 @@ export function apply(ctx) {
             },
             {
               kind: 'option_carousel',
-              label: 'Mode',
+              label: '场景模式',
               action: 'mode',
               binding: 'mode',
-              options: ['read', 'work'],
+              options: ['阅读', '工作'],
               hit_deg: 2.4,
             },
           ],
-          data_model: { enabled: false, level: 50, mode: 'read' },
+          data_model: { enabled: false, level: 50, mode: '阅读' },
         },
         signal,
       ),
