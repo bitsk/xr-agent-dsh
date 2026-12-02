@@ -2,6 +2,7 @@
   "name": "@openkylin-xr/dsh-plugin-aether-theme",
   "version": "1.0.0-alpha.0",
   "type": "module",
+  "exports": "./index.js",
   "license": "GPL-3.0-or-later",
   "description": "Aether continuum theme switching, <100ms live generative theme synthesis, and workspace capsule binding"
 }

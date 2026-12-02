@@ -2,6 +2,7 @@
   "name": "@openkylin-xr/dsh-plugin-xros-session",
   "version": "1.0.0-alpha.0",
   "type": "module",
+  "exports": "./index.js",
   "license": "GPL-3.0-or-later",
   "description": "Instant setting micro-cards, xr-settingsd bridge, walking passthrough HUD, and .ctl native tool discovery"
 }

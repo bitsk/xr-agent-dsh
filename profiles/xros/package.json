@@ -1,0 +1,9 @@
+{
+  "name": "dsh-profile-xros",
+  "private": true,
+  "dsh": {
+    "profile": {
+      "bundles": []
+    }
+  }
+}

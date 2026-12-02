@@ -1,0 +1,8 @@
+{
+  "name": "@openkylin-xr/dsh-xros-bridge",
+  "version": "1.0.0-alpha.0",
+  "type": "module",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "exports": "./index.js"
+}
