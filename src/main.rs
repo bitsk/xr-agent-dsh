@@ -48,14 +48,10 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
         [0., 1.45, -controls::DISTANCE_M],
         "world_locked",
     );
-    s.push(Widget::horizon_panel(
-        PANEL,
-        logical,
-        size,
-        0.,
-        -3.,
-        controls::DISTANCE_M,
-    ));
+    s.push(
+        Widget::horizon_panel(PANEL, logical, size, 0., -3., controls::DISTANCE_M)
+            .with_action(format!("{}zhiwei", xr_protocols::PANEL_WINDOW_CONTROLS)),
+    );
     s.push(Widget::card("background", [0., 0., 640., 360.], "panel.glass").parent(PANEL));
     s.push(
         Widget::icon(
@@ -317,6 +313,9 @@ fn main() -> Result<()> {
                         pending = false;
                     }
                     Some("Error" | "SceneRejected") => bail!("capsule scene rejected: {p}"),
+                    Some("ComponentCommand") if p["panel"] == "zhiwei" && p["intent"] == "hide" => {
+                        break;
+                    }
                     Some("SessionEnding") => break,
                     Some("Cancel") => {
                         if pressed.remove("voice").is_some_and(|s| s.pressed) {

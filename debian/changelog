@@ -1,3 +1,9 @@
+xr-agent-dsh (1.0.0~lumen4) unstable; urgency=medium
+
+  * Register the command capsule for shell move and close controls.
+
+ -- bits <bigbits@hackx.cc>  Thu, 03 Dec 2026 20:54:15 +0800
+
 xr-agent-dsh (1.0.0~lumen3) unstable; urgency=medium
 
   * Replace the GTK command dialog with a socket-driven spatial applet in the cognitive slice.
