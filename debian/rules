@@ -1,3 +1,18 @@
 #!/usr/bin/make -f
+export CARGO_TARGET_DIR ?= $(CURDIR)/target
+export RUSTFLAGS := $(RUSTFLAGS) --remap-path-prefix=$(CURDIR)=/usr/src/xr-agent-dsh
 %:
 	dh $@ --buildsystem=none
+override_dh_auto_build:
+	mkdir -p debian/build/src
+	ln -sf $(CURDIR)/src/main.rs debian/build/src/main.rs
+	sed -e 's|../xr-protocols/component-ipc|$(or $(XR_COMPONENT_IPC_DIR),/usr/share/cargo/registry/xr-component-ipc-1.0.0)|' \
+	    -e 's|../xr-protocols/protocols|$(or $(XR_PROTOCOLS_DIR),/usr/share/cargo/registry/xr-protocols-1.0.0)|' \
+	    -e 's|../xr-spatial-kit|$(or $(XR_SPATIAL_KIT_DIR),/usr/share/cargo/registry/xr-spatial-kit-0.2.6)|' Cargo.toml > debian/build/Cargo.toml
+	cp Cargo.lock debian/build/
+	cargo build --release --offline --locked --manifest-path debian/build/Cargo.toml $(if $(XR_CARGO_TARGET),--target $(XR_CARGO_TARGET))
+override_dh_auto_install:
+	install -Dm755 $(CARGO_TARGET_DIR)/$(if $(XR_CARGO_TARGET),$(XR_CARGO_TARGET)/)release/xr-zhiwei-applet debian/xr-agent-dsh/usr/libexec/xr-agent-dsh/xr-zhiwei-applet
+	install -Dm755 tools/zhiwei-launch debian/xr-agent-dsh/usr/bin/xr-zhiwei
+override_dh_shlibdeps:
+	dh_shlibdeps $(if $(XR_CROSS_LIBDIR),-l$(XR_CROSS_LIBDIR)) -- $(if $(XR_CROSS_SHLIBS),-L$(XR_CROSS_SHLIBS))

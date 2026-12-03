@@ -2,12 +2,12 @@ Source: xr-agent-dsh
 Section: utils
 Priority: optional
 Maintainer: openKylin XR SIG <xr@lists.openkylin.top>
-Build-Depends: debhelper-compat (= 13)
+Build-Depends: debhelper-compat (= 13), cargo, rustc (>= 1.85), librust-xr-spatial-kit-dev (>= 0.2.6), librust-xr-component-ipc-dev, librust-xr-protocols-dev
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
 
 Package: xr-agent-dsh
-Architecture: all
-Depends: ${misc:Depends}, nodejs (>= 22), xr-synapse, python3-gi, gir1.2-gtk-3.0, xr-agxrui-bridge
+Architecture: any
+Depends: ${misc:Depends}, nodejs (>= 22), xr-synapse, python3-gi, ${shlibs:Depends}, xr-spatial-style-ukui (>= 0.2.6+xr2+lumen3), xr-agxrui-bridge
 Description: Managed Lumen spatial DSH profile and Cordis plugins
  Provides the xros profile and five typed plugins for the DSH runtime.

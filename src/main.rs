@@ -1,0 +1,421 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    env,
+    io::{self, BufRead},
+    os::fd::AsFd,
+    path::PathBuf,
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+use xr_component_ipc::{Client, SeqPacket};
+use xr_spatial_kit::{Action, InteractionState, Phase, PointerEvent, Scene, Widget, controls};
+
+const PANEL: &str = "capsule";
+const CHIPS: [(&str, &str); 4] = [
+    ("星野夜间阅读", "weather-clear-night"),
+    ("并排整理窗口", "view-dual-symbolic"),
+    ("环境调节面板", "preferences-system"),
+    ("系统状态自检", "utilities-system-monitor"),
+];
+fn lines(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut line = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let n = if ch.is_ascii() { 1 } else { 2 };
+        if used + n > width || ch == '\n' {
+            out.push(std::mem::take(&mut line));
+            used = 0;
+        }
+        if ch != '\n' {
+            line.push(ch);
+            used += n;
+        }
+    }
+    out.push(line);
+    out
+}
+fn model(state: &Value, page: usize, pulse: bool) -> Scene {
+    let logical = [640., 360.];
+    let size = [0.79, 0.444375];
+    let mut s = Scene::new(
+        logical,
+        size,
+        [0., 1.45, -controls::DISTANCE_M],
+        "world_locked",
+    );
+    s.push(Widget::horizon_panel(
+        PANEL,
+        logical,
+        size,
+        0.,
+        -3.,
+        controls::DISTANCE_M,
+    ));
+    s.push(Widget::card("background", [0., 0., 640., 360.], "panel.glass").parent(PANEL));
+    s.push(
+        Widget::icon(
+            "crystal",
+            [24., 15., 36., 36.],
+            "xr-zhiwei-crystal-symbolic",
+            "tile.surface",
+        )
+        .parent(PANEL),
+    );
+    s.push(Widget::text("title", [70., 8., 96., 52.], "知微", "text.primary").parent(PANEL));
+    let listening = state["listening"] == true;
+    let busy = state["working"] == true;
+    let status = if listening {
+        "聆听中"
+    } else {
+        state["label"].as_str().unwrap_or("待命中")
+    };
+    s.push(
+        Widget::card(
+            "status",
+            [166., 15., 172., 38.],
+            if busy { "dock.pill-on" } else { "dock.pill" },
+        )
+        .parent(PANEL),
+    );
+    s.push(
+        Widget::text("status-text", [0., 0., 172., 38.], status, "label.center").parent("status"),
+    );
+    controls::icon_button(
+        &mut s,
+        PANEL,
+        "close",
+        [564., 8., 52., 52.],
+        "window-close-symbolic",
+        "close",
+        true,
+    );
+    let reply = lines(state["summary"].as_str().unwrap_or(""), 66);
+    let pages = reply.len().div_ceil(2);
+    s.push(Widget::card("reply", [24., 66., 592., 76.], "tile.surface").parent(PANEL));
+    for (i, text) in reply
+        .iter()
+        .skip(page.min(pages.saturating_sub(1)) * 2)
+        .take(2)
+        .enumerate()
+    {
+        s.push(
+            Widget::text(
+                &format!("line-{i}"),
+                [16., 5. + i as f32 * 27., 530., 27.],
+                text,
+                "text.primary",
+            )
+            .parent("reply"),
+        );
+    }
+    if pages > 1 {
+        controls::icon_button(
+            &mut s,
+            "reply",
+            "more",
+            [536., 5., 52., 52.],
+            "go-next-symbolic",
+            "more",
+            true,
+        );
+    }
+    let stage = state["stage"].as_u64().unwrap_or(0).min(3);
+    if stage > 0 {
+        s.push(Widget::card("progress-track", [16., 65., 560., 5.], "dock.pill").parent("reply"));
+        s.push(
+            Widget::card(
+                "progress-fill",
+                [0., 0., 560. * stage as f32 / 3., 5.],
+                "button.primary",
+            )
+            .parent("progress-track"),
+        );
+    }
+    for (i, (name, icon)) in CHIPS.iter().enumerate() {
+        let id = format!("chip-{i}");
+        s.push(
+            Widget::button(
+                &id,
+                [
+                    24. + (i % 2) as f32 * 302.,
+                    150. + (i / 2) as f32 * 60.,
+                    290.,
+                    52.,
+                ],
+                name,
+                &format!("chip:{i}"),
+                "dock.pill",
+            )
+            .with_icon(icon)
+            .enabled(!busy)
+            .parent(PANEL),
+        );
+    }
+    s.push(Widget::card("input-tray", [24., 280., 592., 60.], "dock.volume-track").parent(PANEL));
+    if listening {
+        s.push(
+            Widget::card(
+                "voice-ring",
+                [0., 0., 60., 60.],
+                if pulse {
+                    "cover.selected"
+                } else {
+                    "tile.active"
+                },
+            )
+            .parent("input-tray"),
+        );
+    }
+    controls::icon_button(
+        &mut s,
+        "input-tray",
+        "voice",
+        [4., 4., 52., 52.],
+        "audio-input-microphone-symbolic",
+        "voice",
+        !busy || listening,
+    );
+    s.push(
+        Widget::button("entry", [64., 4., 462., 52.], "", "entry", "dock.pill")
+            .enabled(!busy)
+            .parent("input-tray"),
+    );
+    let draft = format!(
+        "{}{}",
+        state["entry"].as_str().unwrap_or(""),
+        state["preedit"].as_str().unwrap_or("")
+    );
+    let parts = lines(&draft, 51);
+    let text = if draft.is_empty() {
+        if state["speech"] == true {
+            "输入空间指令…"
+        } else {
+            "输入空间指令 · 离线语音未安装"
+        }
+    } else {
+        parts.last().map(String::as_str).unwrap_or("")
+    };
+    s.push(Widget::text("draft", [16., 0., 436., 52.], text, "taskbar.tile-title").parent("entry"));
+    controls::icon_button(
+        &mut s,
+        "input-tray",
+        "send",
+        [536., 4., 52., 52.],
+        "mail-send-symbolic",
+        "send",
+        !busy && !draft.trim().is_empty(),
+    );
+    s
+}
+
+enum Event {
+    State(Value),
+    Desktop(Value),
+    End,
+}
+fn main() -> Result<()> {
+    let socket = PathBuf::from(env::var_os("XDG_RUNTIME_DIR").context("missing runtime")?)
+        .join("xr-desktop/shell.sock");
+    let mut client = Client::connect_capabilities(
+        &socket,
+        "xr-zhiwei",
+        xr_protocols::Role::SpatialApplet,
+        &[
+            "core.v1",
+            "input.v1",
+            "scene.v1",
+            "scene.horizon-spawn.v1",
+            "scene.spatial-policy.v1",
+            "scene.spherical-placement.v1",
+        ],
+        &[],
+    )?;
+    let reader = SeqPacket::from_connected_fd(client.as_fd().try_clone_to_owned()?)?;
+    let (tx, rx) = mpsc::channel::<Result<Event>>();
+    let incoming = tx.clone();
+    thread::spawn(move || {
+        for line in io::stdin().lock().lines() {
+            let event = (|| Ok(Event::State(serde_json::from_str(&line?)?)))();
+            if incoming.send(event).is_err() {
+                return;
+            }
+        }
+        drop(incoming.send(Ok(Event::End)));
+    });
+    thread::spawn(move || {
+        loop {
+            let packet = (|| {
+                let p = reader.recv(-1)?.context("WM closed")?;
+                ensure!(p.fds.is_empty(), "unexpected descriptors");
+                Ok(Event::Desktop(p.message))
+            })();
+            let failed = packet.is_err();
+            if tx.send(packet).is_err() || failed {
+                break;
+            }
+        }
+    });
+    let mut state = Value::Null;
+    let mut revision = 0u64;
+    let (mut dirty, mut pending, mut pulse) = (false, false, false);
+    let mut page = 0;
+    let mut accepted = BTreeMap::new();
+    let mut widgets = BTreeMap::<String, Widget>::new();
+    let mut pressed = BTreeMap::<String, InteractionState>::new();
+    loop {
+        if dirty && !pending {
+            let scene = model(&state, page, pulse);
+            let (ops, next) = scene.delta(&accepted);
+            if !ops.is_empty() {
+                client.send("SceneTransaction",json!({"base_revision":revision.to_string(),"revision":(revision+1).to_string(),"operations":ops}),&[])?;
+                pending = true;
+                accepted = next;
+            }
+            widgets = scene
+                .widgets
+                .into_iter()
+                .map(|w| (w.id.clone(), w))
+                .collect();
+            dirty = false;
+        }
+        let event = if state["listening"] == true {
+            match rx.recv_timeout(Duration::from_millis(320)) {
+                Ok(v) => v?,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    pulse = !pulse;
+                    dirty = true;
+                    continue;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        } else {
+            rx.recv()??
+        };
+        match event {
+            Event::End => break,
+            Event::State(fresh) => {
+                if state["summary"] != fresh["summary"] {
+                    page = 0;
+                }
+                state = fresh;
+                dirty = true;
+            }
+            Event::Desktop(msg) => {
+                let p = &msg["payload"];
+                match msg["type"].as_str() {
+                    Some("SceneApplied") => {
+                        revision = p["revision"].as_str().context("revision")?.parse()?;
+                        pending = false;
+                    }
+                    Some("Error" | "SceneRejected") => bail!("capsule scene rejected: {p}"),
+                    Some("SessionEnding") => break,
+                    Some("Cancel") => {
+                        if pressed.remove("voice").is_some_and(|s| s.pressed) {
+                            println!("{}", json!({"action":"voice-stop"}));
+                        }
+                        pressed.clear();
+                    }
+                    Some("InputEvent") => {
+                        let phase = p["phase"].as_str().context("phase")?;
+                        if phase == "keyboard" {
+                            let mut command = p.clone();
+                            command["action"] = json!("keyboard");
+                            println!("{command}");
+                            continue;
+                        }
+                        let Some(w) = p["target_node_id"]
+                            .as_str()
+                            .and_then(|id| widgets.get_mut(id))
+                        else {
+                            continue;
+                        };
+                        let phase = match phase {
+                            "press" => Phase::Press,
+                            "release" => Phase::Release,
+                            _ => continue,
+                        };
+                        let event = PointerEvent {
+                            phase,
+                            local: [
+                                p["local_x"].as_f64().context("x")? as f32,
+                                p["local_y"].as_f64().context("y")? as f32,
+                            ],
+                            interaction_id: p["interaction_id"]
+                                .as_str()
+                                .context("capture")?
+                                .to_owned(),
+                        };
+                        let interaction = pressed.entry(w.id.clone()).or_default();
+                        let was = interaction.pressed;
+                        let action = interaction.apply(w, &event);
+                        if w.id == "voice" {
+                            if was != interaction.pressed {
+                                println!(
+                                    "{}",
+                                    json!({"action":if interaction.pressed{"voice-start"}else{"voice-stop"}})
+                                );
+                            }
+                        } else if let Some(Action::Activated(action)) = action {
+                            match action.as_str() {
+                                "close" => break,
+                                "more" => {
+                                    page = (page + 1)
+                                        % lines(state["summary"].as_str().unwrap_or(""), 66)
+                                            .len()
+                                            .div_ceil(2);
+                                    dirty = true;
+                                }
+                                _ => println!("{}", json!({"action":action})),
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn capsule_uses_readable_pages_and_captured_actions() {
+        let ready = json!({"summary":"晴".repeat(100),"entry":"测试","speech":false});
+        let first = model(&ready, 0, false);
+        let get = |id: &str| first.widgets.iter().find(|w| w.id == id).unwrap();
+        assert_eq!(get("background").rect, [0., 0., 640., 360.]);
+        assert_eq!(get("input-tray").rect[3], 60.);
+        assert!(get("send").enabled);
+        assert_eq!(get("more").action_id, "more");
+        assert_eq!(get("line-0").text.chars().count(), 33);
+        let next = model(&ready, 1, false);
+        assert_eq!(
+            next.widgets.iter().find(|w| w.id == "line-1").unwrap().text,
+            "晴"
+        );
+        let active = model(&json!({"working":true,"listening":true}), 0, true);
+        assert!(
+            active
+                .widgets
+                .iter()
+                .find(|w| w.id == "voice")
+                .unwrap()
+                .enabled
+        );
+        assert!(
+            !active
+                .widgets
+                .iter()
+                .find(|w| w.id == "chip-0")
+                .unwrap()
+                .enabled
+        );
+    }
+}

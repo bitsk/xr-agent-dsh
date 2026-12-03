@@ -1,0 +1,12 @@
+[Unit]
+Description=知微空间命令胶囊
+PartOf=xr-cognitive.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 /usr/libexec/xr-agent-dsh/capsule.py
+Slice=xr-cognitive.slice
+Environment=XROS_BRIDGE_SOCKET=%t/xr-desktop/shell.sock
+UMask=0077
+NoNewPrivileges=yes
+KillMode=control-group

@@ -1,3 +1,9 @@
+xr-agent-dsh (1.0.0~lumen3) unstable; urgency=medium
+
+  * Replace the GTK command dialog with a socket-driven spatial applet in the cognitive slice.
+
+ -- bits <bigbits@hackx.cc>  Thu, 03 Dec 2026 09:02:56 +0800
+
 xr-agent-dsh (1.0.0~lumen2) unstable; urgency=medium
 
   * Ship the spatial command capsule with text intents and local push-to-talk.

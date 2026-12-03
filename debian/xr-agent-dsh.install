@@ -1,4 +1,5 @@
 profiles packages usr/share/xr-agent-dsh
 tools/prepare-profile.mjs usr/share/xr-agent-dsh/tools
-bin/xr-zhiwei usr/bin
+libexec/capsule.py usr/libexec/xr-agent-dsh
+systemd/xr-zhiwei.service usr/lib/systemd/user
 share/org.openkylin.Zhiwei.desktop usr/share/applications

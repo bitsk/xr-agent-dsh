@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+case "$#:${1-}" in
+    0:) exec systemctl --user start xr-zhiwei.service ;;
+    1:--status) exec /usr/bin/python3 /usr/libexec/xr-agent-dsh/capsule.py --status ;;
+    *) echo 'usage: xr-zhiwei [--status]' >&2; exit 2 ;;
+esac
