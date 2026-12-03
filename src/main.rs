@@ -19,7 +19,7 @@ const CHIPS: [(&str, &str); 4] = [
     ("星野夜间阅读", "weather-clear-night"),
     ("并排整理窗口", "view-dual-symbolic"),
     ("环境调节面板", "preferences-system"),
-    ("系统状态自检", "utilities-system-monitor"),
+    ("系统状态自检", "ukui-xr-status-settings"),
 ];
 fn lines(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
@@ -90,7 +90,7 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
         PANEL,
         "close",
         [564., 8., 52., 52.],
-        "window-close-symbolic",
+        "ukui-xr-close",
         "close",
         true,
     );
@@ -177,7 +177,11 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
         "voice",
         [4., 4., 52., 52.],
         "audio-input-microphone-symbolic",
-        "voice",
+        if state["speech"] == true {
+            "voice"
+        } else {
+            "entry"
+        },
         !busy || listening,
     );
     s.push(
@@ -353,7 +357,7 @@ fn main() -> Result<()> {
                         let interaction = pressed.entry(w.id.clone()).or_default();
                         let was = interaction.pressed;
                         let action = interaction.apply(w, &event);
-                        if w.id == "voice" {
+                        if w.action_id == "voice" {
                             if was != interaction.pressed {
                                 println!(
                                     "{}",
