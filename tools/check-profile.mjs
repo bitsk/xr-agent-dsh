@@ -13,6 +13,7 @@ const expected = [
   'update_goal',
   'xros_recovery_advice',
   'xros_synapse_status',
+  'xros_open_android_app',
   'xros_synapse_schedule',
   'xros_synapse_request_gate',
   'xros_native_tools',
@@ -64,6 +65,7 @@ async function inspect(installation, patch, checkMode) {
     await assert.rejects(call('xros_request_snapshot', { window: 'unissued' }), /window/iu);
     await assert.rejects(call('xros_synapse_request_gate', { realm: 'phone', offer: 'fake', approved: true }), /contract/u);
     await assert.rejects(call('xros_synapse_schedule', { realm: 'public', state: 'active' }), /contract/u);
+    await assert.rejects(call('xros_open_android_app', { app: '' }), /Invalid Android app/u);
     if (process.env.XROS_SYNAPSE_SOCKET) {
       const live = await call('xros_synapse_status', {});
       assert.equal(live.realms.length, 5);

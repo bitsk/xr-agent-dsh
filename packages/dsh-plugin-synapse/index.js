@@ -73,6 +73,20 @@ export function apply(ctx) {
     },
   });
 
+  register(ctx, {
+    name: 'xros_open_android_app',
+    description: 'Open one visible remote Android app by its exact launcher name or package. Use xros_apply_layout on the observed window handle after it maps.',
+    parameters: object({ app: { type: 'string', minLength: 1, maxLength: 180 } }),
+    result: object({ status: choice(['dispatched', 'unavailable']) }),
+    async execute({ app }, { signal }) {
+      if (typeof app !== 'string' || !app || app.length > 180) throw new Error('Invalid Android app name.');
+      const reply = await request({ op: 'open_app', app }, signal);
+      if (reply.ok === false) return { status: 'unavailable' };
+      if (reply.ok !== true || reply.status !== 'dispatched') throw new Error('Invalid Android dispatch result.');
+      return { status: 'dispatched' };
+    },
+  });
+
   function operation({ name, op, field, schema, statuses, validate, description }) {
     register(ctx, {
       name, description,
