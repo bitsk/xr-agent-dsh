@@ -3,7 +3,12 @@ set -eu
 case "$#:${1-}" in
     0:)
         if [ "${XR_SYSTEM_UI_ISOLATED_BUS:-0}" = 1 ]; then
-            exec /usr/bin/python3 /usr/libexec/xr-agent-dsh/capsule.py
+            login_runtime=$(loginctl show-user "$(id -u)" -p RuntimePath --value)
+            exec env XDG_RUNTIME_DIR="$login_runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$login_runtime/bus" \
+                systemd-run --user --scope --quiet --slice=xr-cognitive.slice \
+                env XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" DBUS_SESSION_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS" \
+                XROS_BRIDGE_SOCKET="$XDG_RUNTIME_DIR/xr-desktop/shell.sock" \
+                /usr/bin/python3 /usr/libexec/xr-agent-dsh/capsule.py
         fi
         exec systemctl --user start xr-zhiwei.service ;;
     1:--status) exec /usr/bin/python3 /usr/libexec/xr-agent-dsh/capsule.py --status ;;
