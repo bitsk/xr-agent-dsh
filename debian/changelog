@@ -1,3 +1,9 @@
+xr-agent-dsh (1.0.0~lumen5) unstable; urgency=medium
+
+  * Launch the command capsule inside the requesting private desktop session.
+
+ -- bits <bigbits@hackx.cc>  Fri, 04 Dec 2026 12:11:21 +0800
+
 xr-agent-dsh (1.0.0~lumen4) unstable; urgency=medium
 
   * Register the command capsule for shell move and close controls.

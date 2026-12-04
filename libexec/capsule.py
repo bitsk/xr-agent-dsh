@@ -366,7 +366,10 @@ class Capsule:
 
     def run(self):
         with (runtime()/'xr-zhiwei.lock').open('a') as lock:
-            fcntl.flock(lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return 0
             self.view=subprocess.Popen(['/usr/libexec/xr-agent-dsh/xr-zhiwei-applet'],
                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,bufsize=1)
             def read_view():

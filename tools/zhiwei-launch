@@ -1,7 +1,11 @@
 #!/bin/sh
 set -eu
 case "$#:${1-}" in
-    0:) exec systemctl --user start xr-zhiwei.service ;;
+    0:)
+        if [ "${XR_SYSTEM_UI_ISOLATED_BUS:-0}" = 1 ]; then
+            exec /usr/bin/python3 /usr/libexec/xr-agent-dsh/capsule.py
+        fi
+        exec systemctl --user start xr-zhiwei.service ;;
     1:--status) exec /usr/bin/python3 /usr/libexec/xr-agent-dsh/capsule.py --status ;;
     *) echo 'usage: xr-zhiwei [--status]' >&2; exit 2 ;;
 esac
