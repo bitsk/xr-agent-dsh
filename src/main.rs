@@ -50,7 +50,10 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
     );
     s.push(
         Widget::horizon_panel(PANEL, logical, size, 0., -3., controls::DISTANCE_M)
-            .with_action(format!("{}zhiwei", xr_protocols::PANEL_WINDOW_CONTROLS)),
+            .managed(
+                "zhiwei",
+                xr_component_ipc::PanelRoute::new(xr_component_ipc::PanelLayer::Task, &[], false),
+            ),
     );
     s.push(Widget::card("background", [0., 0., 640., 360.], "panel.glass").parent(PANEL));
     s.push(
