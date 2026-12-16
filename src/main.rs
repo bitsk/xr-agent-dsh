@@ -39,6 +39,15 @@ fn lines(text: &str, width: usize) -> Vec<String> {
     out.push(line);
     out
 }
+fn route(page: usize) -> xr_component_ipc::PanelRoute {
+    use xr_component_ipc::{PanelLayer, PanelRoute};
+    if page == 0 {
+        PanelRoute::new(PanelLayer::Task, &[], false)
+    } else {
+        PanelRoute::new(PanelLayer::Task, &["reply", &format!("page-{page}")], false)
+    }
+}
+
 fn model(state: &Value, page: usize, pulse: bool) -> Scene {
     let logical = [640., 360.];
     let size = [0.79, 0.444375];
@@ -48,14 +57,16 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
         [0., 1.45, -controls::DISTANCE_M],
         "world_locked",
     );
-    s.push(
-        Widget::horizon_panel(PANEL, logical, size, 0., -3., controls::DISTANCE_M)
-            .managed(
-                "zhiwei",
-                xr_component_ipc::PanelRoute::new(xr_component_ipc::PanelLayer::Task, &[], false),
-            ),
+    controls::panel(
+        &mut s,
+        Widget::horizon_panel(PANEL, logical, size, 0., -3., controls::DISTANCE_M),
+        "zhiwei",
+        "background",
+        route(page),
     );
-    s.push(Widget::card("background", [0., 0., 640., 360.], "panel.glass").parent(PANEL));
+    if page > 0 {
+        controls::back(&mut s, PANEL, "reply-back", "reply-back", [486., 0.]);
+    }
     s.push(
         Widget::icon(
             "crystal",
@@ -112,7 +123,7 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
             .parent("reply"),
         );
     }
-    if pages > 1 {
+    if page + 1 < pages {
         controls::icon_button(
             &mut s,
             "reply",
@@ -316,8 +327,17 @@ fn main() -> Result<()> {
                         pending = false;
                     }
                     Some("Error" | "SceneRejected") => bail!("capsule scene rejected: {p}"),
-                    Some("ComponentCommand") if p["panel"] == "zhiwei" && p["intent"] == "hide" => {
-                        break;
+                    Some("ComponentCommand")
+                        if p["panel"] == "zhiwei" && route(page).accepts(p) =>
+                    {
+                        match p["intent"].as_str() {
+                            Some("back") if page > 0 => {
+                                page -= 1;
+                                dirty = true;
+                            }
+                            Some("hide") => break,
+                            _ => {}
+                        }
                     }
                     Some("SessionEnding") => break,
                     Some("Cancel") => {
@@ -370,10 +390,13 @@ fn main() -> Result<()> {
                             match action.as_str() {
                                 "close" => break,
                                 "more" => {
-                                    page = (page + 1)
-                                        % lines(state["summary"].as_str().unwrap_or(""), 66)
-                                            .len()
-                                            .div_ceil(2);
+                                    let summary = state["summary"].as_str().unwrap_or("");
+                                    let pages = lines(summary, 66).len().div_ceil(2);
+                                    page = (page + 1).min(pages.saturating_sub(1));
+                                    dirty = true;
+                                }
+                                "reply-back" => {
+                                    page = page.saturating_sub(1);
                                     dirty = true;
                                 }
                                 _ => println!("{}", json!({"action":action})),
@@ -384,6 +407,9 @@ fn main() -> Result<()> {
                 }
             }
         }
+    }
+    if pressed.get("voice").is_some_and(|s| s.pressed) {
+        println!("{}", json!({"action":"voice-stop"}));
     }
     Ok(())
 }
@@ -402,6 +428,10 @@ mod tests {
         assert_eq!(get("more").action_id, "more");
         assert_eq!(get("line-0").text.chars().count(), 33);
         let next = model(&ready, 1, false);
+        assert!(!route(0).accepts(&json!({"route":route(1)})));
+        assert!(!route(2).accepts(&json!({"route":route(1)})));
+        assert!(next.widgets.iter().any(|w| w.action_id == "reply-back"));
+        assert!(!next.widgets.iter().any(|w| w.action_id == "more"));
         assert_eq!(
             next.widgets.iter().find(|w| w.id == "line-1").unwrap().text,
             "晴"

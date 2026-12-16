@@ -1,3 +1,9 @@
+xr-agent-dsh (1.0.0~lumen7) unstable; urgency=medium
+
+  * Navigate long replies within the active assistant panel.
+
+ -- openKylin XR SIG <xr@lists.openkylin.top>  Wed, 16 Dec 2026 18:13:37 +0800
+
 xr-agent-dsh (1.0.0~lumen6) unstable; urgency=medium
 
   * Register the command capsule as a managed task in the cognitive slice.
