@@ -1,3 +1,9 @@
+xr-agent-dsh (1.0.0~lumen21) unstable; urgency=medium
+
+  * Recognize the Liu Xia sky when speech uses the surname Liu (柳).
+
+ -- openKylin XR SIG <xr@lists.openkylin.top>  Thu, 17 Dec 2026 20:07:24 +0800
+
 xr-agent-dsh (1.0.0~lumen20) unstable; urgency=medium
 
   * Resolve Mandarin recognition errors within spoken sky switch commands.
