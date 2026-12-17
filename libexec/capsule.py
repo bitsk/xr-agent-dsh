@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The headset's on-demand command capsule. Speech is transcribed locally."""
+import array
+from concurrent.futures import Future
 import fcntl
 import importlib.util
 import json
@@ -16,7 +18,7 @@ import threading
 import time
 from gi.repository import GLib, Gio
 
-MODEL = Path('/usr/share/vosk/models/cn')
+MODEL = Path('/usr/share/xr-zhiwei-speech')
 CHIPS = (
     ('星野夜间阅读', '切换星野天象，将我的阅读窗口调整到舒适位置。'),
     ('并排整理窗口', '观察当前工作区，将两个应用窗口并排整理。'),
@@ -32,8 +34,18 @@ def runtime():
 
 
 def can_listen():
-    return ((MODEL / 'am/final.mdl').is_file() and importlib.util.find_spec('vosk') is not None
-            and shutil.which('pw-record') is not None)
+    return ((MODEL / 'model.int8.onnx').is_file() and (MODEL / 'tokens.txt').is_file()
+            and importlib.util.find_spec('sherpa_onnx') is not None and shutil.which('pw-record') is not None)
+
+
+def load_recognizer(model):
+    try:
+        import sherpa_onnx
+        model.set_result(sherpa_onnx.OfflineRecognizer.from_paraformer(
+            paraformer=str(MODEL / 'model.int8.onnx'), tokens=str(MODEL / 'tokens.txt'),
+            num_threads=1, provider='cpu'))
+    except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError) as error:
+        model.set_exception(error)
 
 
 def current_status():
@@ -319,14 +331,19 @@ class Capsule:
             self.record_stop()
         return False
 
+    def prepare_voice(self):
+        if self.speech and self.voice_model is None:
+            self.voice_model = Future()
+            threading.Thread(target=load_recognizer, args=(self.voice_model,), daemon=True).start()
+
     def record_start(self, *_):
         if self.busy or self.recorder:
             return
-        if not can_listen():
+        if not self.speech:
             self.message(NO_ASR, None)
             return
         try:
-            import vosk
+            self.prepare_voice()
             proc = subprocess.Popen(['pw-record', '--raw', '--rate=16000', '--channels=1', '--format=s16', '-'],
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except (ImportError, OSError):
@@ -349,23 +366,19 @@ class Capsule:
                 if self.discard_voice or self.closed or not pcm:
                     GLib.idle_add(self.recognized, '')
                     return
-                if self.voice_model is None:
-                    # Vosk reports a failed native model load as a plain Exception.
-                    try:
-                        self.voice_model = vosk.Model(str(MODEL))
-                    except Exception:
-                        GLib.idle_add(self.voice_unavailable)
-                        return
-                try:
-                    rec = vosk.KaldiRecognizer(self.voice_model, 16000)
-                    rec.AcceptWaveform(pcm)
-                    result = rec.FinalResult()
-                except Exception:
-                    GLib.idle_add(self.voice_unavailable)
+                # Prewarm on capsule open. Never wait for the model on the UI thread.
+                model = self.voice_model.result(timeout=30)
+                if self.discard_voice or self.closed:
+                    GLib.idle_add(self.recognized, '')
                     return
-                words = json.loads(result).get('text', '').strip()
-            except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
-                words = ''
+                stream = model.create_stream()
+                stream.accept_waveform(16000, [v / 32768 for v in array.array('h', pcm)])
+                model.decode_stream(stream)
+                words = stream.result.text.strip()
+            except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError) as error:
+                print('ZHIWEI_ASR failure=' + type(error).__name__, file=sys.stderr)
+                GLib.idle_add(self.voice_unavailable)
+                return
             GLib.idle_add(self.recognized, words)
         self.busy = True
         self.status()
@@ -437,6 +450,7 @@ class Capsule:
                     self.label = '恢复任务'
                     self.follow()
                 self.publish()
+                self.prepare_voice()
                 self.aura.show('知微已唤醒',None)
                 threading.Thread(target=play_cue,daemon=True).start()
                 self.loop.run()

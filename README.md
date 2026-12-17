@@ -97,8 +97,9 @@ broker retains it. Use the cancel action to stop the task. The companion
 displays a progress card while the capsule is open.
 
 Hold the microphone to record through PipeWire. Local recognition needs
-`pw-record`, the Python vosk module and a Chinese model under
-`/usr/share/vosk/models/cn`. Up to 15 seconds of mono PCM stay in memory.
+`pw-record`, the optional `xr-zhiwei-speech` package with sherpa-onnx
+and a quantized Mandarin Paraformer model. The capsule preloads it in a
+background thread when opened. Recognition runs on one CPU thread. Up to 15 seconds of mono PCM stay in memory.
 Release to append the transcript to an editable draft. Only an explicit
 send submits the text. Losing capture discards the recording. Missing
 speech components leave text and chips available.
