@@ -21,6 +21,7 @@ const expected = [
   'xros_show_controls',
   'xros_consume_events',
   'xros_synthesize_theme',
+  'xros_set_theme',
   'xros_request_snapshot',
   'xros_save_capsule',
   'xros_switch_capsule',
@@ -60,6 +61,7 @@ async function inspect(installation, patch, checkMode, provider, model) {
     const signal = AbortSignal.timeout(12_000);
     const call = (name, args) => tools.get(name).execute(args, { signal });
     assert.throws(() => call('xros_apply_layout', { template: '../bash' }), /typed contract/u);
+    assert.throws(() => call('xros_set_theme', { preset: 'made_up' }), /official/u);
     assert.throws(() => call('xros_show_status', { status: 'two\nlines' }), /bounded line/u);
     assert.throws(() => call('xros_undo_scene', { approved: true }), /no arguments/u);
     await assert.rejects(call('xros_request_snapshot', { window: 'w1', approved: true }), /one window/u);
@@ -83,6 +85,13 @@ async function inspect(installation, patch, checkMode, provider, model) {
       const bridge = ctx.get('xrosBridge');
       const scene = await bridge.scene(signal);
       assert.ok(scene.windows.length >= 2);
+      const preset = scene.theme === 'aether.xingye' ? 'liuxia' : 'xingye';
+      assert.deepEqual(await call('xros_set_theme', { preset }), { applied: true });
+      const switched = await bridge.scene(signal);
+      assert.equal(switched.theme, 'aether.' + preset);
+      assert.deepEqual(switched.windows, scene.windows);
+      assert.deepEqual(await call('xros_undo_scene', {}), { applied: true });
+      assert.equal((await bridge.scene(signal)).theme, scene.theme);
       assert.deepEqual(await call('xros_arrange_pointed', { intent: 'compare' }),
         { applied: false, rejection: 'point_again' });
       assert.equal(scene.aim.length, 1);
@@ -128,7 +137,7 @@ async function inspect(installation, patch, checkMode, provider, model) {
         profile: 'xros',
         provider, model,
         toolCount: expected.length,
-        invalidArgumentsRejected: 7,
+        invalidArgumentsRejected: 8,
         checkMode,
       }),
     );

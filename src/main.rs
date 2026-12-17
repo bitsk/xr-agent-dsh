@@ -16,7 +16,7 @@ use xr_spatial_kit::{Action, InteractionState, Phase, PointerEvent, Scene, Widge
 
 const PANEL: &str = "capsule";
 const CHIPS: [(&str, &str); 4] = [
-    ("星野夜间阅读", "weather-clear-night"),
+    ("切换星野天象", "weather-clear-night"),
     ("并排整理窗口", "view-dual-symbolic"),
     ("环境调节面板", "preferences-system"),
     ("系统状态自检", "ukui-xr-status-settings"),
@@ -265,7 +265,7 @@ fn model(state: &Value, reader: Option<&Reader>, pulse: bool) -> Scene {
         }
     } else if draft.is_empty() {
         if state["speech"] == true {
-            "输入空间指令…"
+            "按住说话，松开发送 · 点此打字"
         } else {
             "输入空间指令 · 离线语音未安装"
         }
@@ -449,10 +449,14 @@ fn main() -> Result<()> {
                         let action = interaction.apply(w, &event);
                         if w.action_id == "voice" {
                             if was != interaction.pressed {
-                                println!(
-                                    "{}",
-                                    json!({"action":if interaction.pressed{"voice-start"}else{"voice-stop"}})
-                                );
+                                let command = if interaction.pressed {
+                                    "voice-start"
+                                } else if matches!(action, Some(Action::Activated(_))) {
+                                    "voice-stop"
+                                } else {
+                                    "voice-cancel"
+                                };
+                                println!("{}", json!({"action":command}));
                             }
                         } else if let Some(Action::ValueChanged { action_id, value }) = action {
                             if let Some(view) = &mut reader {

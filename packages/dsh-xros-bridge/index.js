@@ -252,7 +252,7 @@ export const appliedResult = {
 };
 
 const templates = { cockpit_arc: 3, focus_reading: 1, passthrough_hud: 1, side_by_side_compare: 2 };
-const presets = ['qingkong', 'liuxia', 'xingye', 'lingtou', 'jingtou'];
+export const presets = ['qingkong', 'liuxia', 'xingye', 'lingtou', 'jingtou'];
 export function layoutSchema(withPreset = false) {
   const fields = {
     template: { type: 'string', enum: Object.keys(templates) },

@@ -6,7 +6,7 @@ The xros profile is verified with DSH `0.2.2-rc.3`. It defaults to
 `deepseek-official/deepseek-flash`. The worker renders the requested model
 and one provider plugin into a disposable profile. DeepSeek uses its native
 adapter, OpenAI and Anthropic use the bundled pi-ai adapter. Keys stay out
-of the profile. All three routes register 21 XROS tools and three native
+of the profile. All three routes register 22 XROS tools and three native
 goal controls. `xros_arrange_pointed` reads the current rays and focus,
 validates target counts and requests a reversible layout from the WM.
 The allowlist excludes shell, terminal,
@@ -18,7 +18,7 @@ only a fixed bridge mode and socket argument, with an empty environment.
 | Plugin | Mounted tools |
 | --- | --- |
 | `dsh-plugin-vultra-scene` | Window arrangement, companion state, passive and interactive cards, action consumption and data-model deltas |
-| `dsh-plugin-aether-theme` | Atomic layout and preset switching, procedural synthesis and scene undo |
+| `dsh-plugin-aether-theme` | Standalone preset switching, combined layout and theme changes, procedural synthesis and scene undo |
 | `dsh-plugin-xros-session` | Anonymous focus and ray observations, native status discovery, live capsule switching and protected snapshot requests |
 | `dsh-plugin-synapse` | Five-realm census, enrolled session scheduling and request-only physical gate for an opaque provider offer |
 | `dsh-plugin-xros-doctor` | Negotiated display and focus diagnosis with read-only recovery advice |
@@ -93,15 +93,21 @@ The installed 知微 capsule opens from the Dock, the rendered companion or a
 half-second hold of the controller Back button. The four intent chips and
 text entry submit tasks through the user settings broker. Closing the capsule
 detaches the view. Reopening follows the last unfinished turn while the
-broker retains it. Use the cancel action to stop the task. The companion
-displays a progress card while the capsule is open.
+broker retains it. Use the cancel action to stop the task. Progress and the reply
+stay in the capsule. A separate agent card appears only on request.
+
+The starry sky shortcut and explicit commands such as “切换到星野天象” work
+offline. They use the same `AG_XRUI_THEME_PRESET` operation as the model's
+`xros_set_theme`. No application window, focus or layout change is needed.
+The WM decides which presets the active renderer supports.
 
 Hold the microphone to record through PipeWire. Local recognition needs
 `pw-record`, `wpctl` and the optional `xr-zhiwei-speech` package with sherpa-onnx
 and a quantized Mandarin Paraformer model. The capsule preloads it in a
 background thread when opened. Recognition runs on one CPU thread. Up to 15 seconds of mono PCM stay in memory.
-Release to append the transcript to an editable draft. Only an explicit
-send submits this draft. Losing capture discards the recording. Missing
+Release over the microphone to send the transcript immediately. Releasing
+outside or losing capture cancels. A timeout, existing draft or sensitive
+command leaves text for review. Missing
 speech components leave text and chips available.
 `xr-zhiwei --status` reports capability and current listening/working state
 without opening a window or recording audio.

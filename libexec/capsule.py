@@ -8,6 +8,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 from pathlib import Path
 import shutil
 import socket
@@ -21,7 +22,7 @@ import voice
 
 MODEL = Path('/usr/share/xr-zhiwei-speech')
 CHIPS = (
-    ('星野夜间阅读', '切换星野天象，将我的阅读窗口调整到舒适位置。'),
+    ('切换星野天象', '切换到星野天象。'),
     ('并排整理窗口', '观察当前工作区，将两个应用窗口并排整理。'),
     ('环境调节面板', '用 A2XRUI 打开阅读环境调节面板。'),
     ('系统状态自检', '运行空间桌面状态自检，用中文简短报告。'),
@@ -110,67 +111,32 @@ def play_cue():
         pass
 
 
-class Aura:
-    """The A2XRUI peer owns both its card lifetime and its working gauge."""
-    def __init__(self):
-        self.peer = None
-        self.stage = None
+PRESETS = {'晴空': 'qingkong', '星野': 'xingye', '流霞': 'liuxia', '灵透': 'lingtou', '晶透': 'jingtou'}
+SWITCH = re.compile(
+    r'(?:你好[，,]?)?(?:知微[，,]?)?(?:请)?(?:帮我|给我)?(?:把|将)?(?:天象|主题|场景)?'
+    r'(?:切换|换|改|调|设置|设|打开|启用)(?:一下)?(?:到|为|成)?(' + '|'.join(PRESETS) + r')(?:天象|主题|场景)?[吧。！!]*'
+)
 
-    def close(self):
-        if self.peer is not None:
-            try:
-                self.peer.stdin.close()
-            except BrokenPipeError:
-                pass
-            self.peer.terminate()
-            self.peer.wait()
-            self.peer = None
-        self.stage = None
 
-    @staticmethod
-    def observe(pipe):
-        with pipe:
-            for line in pipe:
-                try:
-                    applied = json.loads(line).get('applied') is True
-                except (ValueError, AttributeError):
-                    applied = False
-                print('ZHIWEI_AURA applied=' + str(applied).lower(), file=sys.stderr, flush=True)
-
-    def show(self, text, stage):
-        try:
-            if self.peer is None or self.peer.poll() is not None or stage is None or self.stage is None:
-                self.close()
-                self.peer = subprocess.Popen(['/usr/bin/xr-agxrui-bridge', 'agent'],
-                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                             stderr=subprocess.DEVNULL)
-                threading.Thread(target=self.observe, args=(self.peer.stdout,), daemon=True).start()
-                widgets = [{'kind': 'status_chip', 'binding': 'text'}]
-                model = {'text': text[:55]}
-                if stage is not None:
-                    widgets.append({'kind': 'metric_gauge', 'label': '执行进度', 'binding': 'stage',
-                                    'min': 0, 'max': 3})
-                    model['stage'] = stage
-                msg = {'type': 'AG_XRUI_SURFACE_UPSERT', 'payload': {'surface_id': 'zhiwei-status',
-                       'material': 'lumen.mist_card', 'size_preset': 'glance_card',
-                       'anchor': {'kind': 'avatar_aura'}, 'ttl_ms': 120000 if stage is not None else 8000,
-                       'container': 'spatial_toast', 'widgets': widgets, 'data_model': model}}
-            else:
-                patch = [{'op': 'replace', 'path': '/data_model/text', 'value': text[:55]}]
-                if stage is not None:
-                    patch.append({'op': 'replace', 'path': '/data_model/stage', 'value': stage})
-                msg = {'type': 'AG_XRUI_DATA_MODEL_DELTA', 'payload': {'surface_id': 'zhiwei-status', 'patch': patch}}
-            self.peer.stdin.write(json.dumps(msg, ensure_ascii=False).encode() + b'\n')
-            self.peer.stdin.flush()
-            self.stage = stage
-        except (OSError, ValueError):
-            self.close()
+def apply_preset(name):
+    packet = dict(type='AG_XRUI_THEME_PRESET', payload=dict(preset=PRESETS[name]))
+    try:
+        reply = subprocess.run(['/usr/bin/xr-agxrui-bridge', 'agent'],
+                               input=json.dumps(packet).encode() + b'\n', stdout=subprocess.PIPE,
+                               check=True, timeout=6)
+        result = json.loads(reply.stdout)
+        if result.get('applied') is True:
+            return f'已切换到{name}天象。', True
+        if result.get('rejected') == 'operation_rejected':
+            return f'当前桌面未能应用{name}。可在“天象与外观”查看可用天象。', False
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return '无法确认天象切换结果，请检查空间桌面。', False
+    return '天象请求未被识别，请检查知微和空间桥版本。', False
 
 
 class Capsule:
     def __init__(self):
         self.loop = GLib.MainLoop()
-        self.aura = Aura()
         self.busy = self.closed = False
         self.task_id = self.recorder = self.record_timer = self.voice_model = None
         self.entry = self.preedit = ''
@@ -184,7 +150,7 @@ class Capsule:
         self.answer = ''
         self.conversation_available = self.speech and voice.can_converse()
         self.tts = voice.can_speak()
-        self.discard_voice = False
+        self.discard_voice = self.released_voice = False
 
     def publish(self):
         if self.closed:
@@ -208,7 +174,6 @@ class Capsule:
         if not self.closed:
             self.summary = text
             self.stage = 3 if stage is None else stage
-            self.aura.show(text, stage)
             self.publish()
         return False
 
@@ -389,8 +354,15 @@ class Capsule:
         self.message('正在执行 · ' + prompt[:42], 1)
         if self.turn:
             self.turn.prompt = prompt
-            prompt = voice.conversation_prompt(self.turn, prompt)
-        self.follow(prompt)
+        # Exact preset commands and the first chip use the same WM transaction
+        # as DSH, even offline. Compound requests stay with the selected model.
+        switch = SWITCH.fullmatch(''.join(prompt.split()))
+        if switch:
+            def change_theme():
+                GLib.idle_add(self.finish, *apply_preset(switch[1]))
+            threading.Thread(target=change_theme, daemon=True).start()
+        else:
+            self.follow(voice.conversation_prompt(self.turn, prompt) if self.turn else prompt)
 
     def follow(self, prompt=None):
         marker = runtime() / 'xr-zhiwei-task'
@@ -535,7 +507,7 @@ class Capsule:
             self.discard_voice = True
             self.record_stop()
         elif action=='voice-stop':
-            self.record_stop()
+            self.record_stop(released=True)
         return False
 
     def prepare_voice(self):
@@ -564,10 +536,10 @@ class Capsule:
         except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
             self.message('请检查麦克风与录音通道。', None)
             return
-        self.discard_voice = False
+        self.discard_voice = self.released_voice = False
         self.recorder = proc
         self.status()
-        self.message('正在听，松开结束。', 1)
+        self.message('正在听，松开追加到草稿。' if self.entry or self.preedit else '正在听，松开发送，移开再松手取消。', 1)
         self.record_timer = GLib.timeout_add_seconds(15, self.record_timeout)
 
         def recognize():
@@ -611,11 +583,12 @@ class Capsule:
         self.record_stop()
         return False
 
-    def record_stop(self):
+    def record_stop(self, released=False):
         if self.record_timer:
             GLib.source_remove(self.record_timer)
             self.record_timer = None
         if self.recorder:
+            self.released_voice = released and self.recorder.poll() is None
             self.recorder.terminate()
             self.recorder = None
             if not self.closed:
@@ -634,8 +607,13 @@ class Capsule:
                 if len(draft) > 1500 or len(draft.encode()) > 6000:
                     self.message('输入已满，请先缩短草稿。', None)
                     return False
+                # Only a deliberate release can send. A timeout, a partial
+                # typed draft or a spoken approval must stay reviewable.
+                if (self.released_voice and not self.entry and not self.preedit
+                        and not voice.needs_review(words.strip(' ，。！？.!?'))):
+                    self.send(words)
+                    return False
                 self.entry = draft
-                self.aura.show('已转为文字，请核对后发送。', None)
                 self.summary = '核对后发送 · ' + draft
                 self.stage = 0
                 self.publish()
@@ -666,7 +644,6 @@ class Capsule:
                     self.follow()
                 self.publish()
                 self.prepare_voice()
-                self.aura.show('知微已唤醒',None)
                 threading.Thread(target=play_cue,daemon=True).start()
                 self.loop.run()
             finally:
@@ -677,7 +654,6 @@ class Capsule:
                 self.record_stop()
                 if self.dialog:
                     self.dialog.thread.join(timeout=2)
-                self.aura.close()
                 self.view.stdin.close()
                 self.view.wait()
                 (runtime()/'xr-zhiwei.json').unlink(missing_ok=True)

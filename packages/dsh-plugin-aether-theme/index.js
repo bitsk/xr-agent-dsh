@@ -4,6 +4,7 @@ import {
   compileLayout,
   layoutSchema,
   noArguments,
+  presets,
   register,
 } from '../dsh-xros-bridge/index.js';
 
@@ -12,6 +13,23 @@ export const inject = ['tools', 'xrosBridge'];
 
 export function apply(ctx) {
   const bridge = ctx.get('xrosBridge');
+  register(ctx, {
+    name: 'xros_set_theme',
+    description:
+      '直接切换官方天象或主题，保留窗口原位，空桌面也可用。晴空 qingkong、流霞 liuxia、星野 xingye、灵透 lingtou、晶透 jingtou。由当前显示设备决定可用性。',
+    parameters: {
+      type: 'object',
+      properties: { preset: { type: 'string', enum: presets } },
+      required: ['preset'],
+      additionalProperties: false,
+    },
+    result: appliedResult,
+    execute(args, { signal }) {
+      if (Object.keys(args).length !== 1 || !presets.includes(args.preset))
+        throw new Error('Expected one official Aether preset.');
+      return bridge.send('AG_XRUI_THEME_PRESET', args, signal);
+    },
+  });
   register(ctx, {
     name: 'xros_synthesize_theme',
     description:
