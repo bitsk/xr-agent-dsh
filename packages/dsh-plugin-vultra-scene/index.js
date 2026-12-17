@@ -147,6 +147,32 @@ export function apply(ctx) {
     },
   });
   register(ctx, {
+    name: 'xros_arrange_pointed',
+    description: '按实时射线处理“这个”“这两个”。read 聚焦所指窗口，compare 并排两条射线指向的窗口，left/right 把所指窗口放在焦点窗口的左/右侧。目标不明时请用户重新指向。',
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['intent'],
+      properties: { intent: { enum: ['read', 'compare', 'left', 'right'] } },
+    },
+    result: appliedResult,
+    async execute(args, { signal }) {
+      if (Object.keys(args).length !== 1 || !['read', 'compare', 'left', 'right'].includes(args.intent))
+        throw new Error('Invalid pointing intent.');
+      const { aim, focus } = await bridge.scene(signal);
+      const { intent } = args;
+      if (aim.length !== (intent === 'compare' ? 2 : 1))
+        return { applied: false, rejection: 'point_again' };
+      let windows = aim;
+      if (intent === 'left' || intent === 'right') {
+        if (!focus || focus === aim[0]) return { applied: false, rejection: 'focus_other_window' };
+        windows = intent === 'left' ? [aim[0], focus] : [focus, aim[0]];
+      }
+      return bridge.send('AG_XRUI_LAYOUT_INTENT', compileLayout(bridge, {
+        template: intent === 'read' ? 'focus_reading' : 'side_by_side_compare',
+        windows, pitch_deg: 0, distance_m: 1.65,
+      }), signal);
+    },
+  });
+  register(ctx, {
     name: 'xros_apply_layout',
     description:
       'Arrange observed window handles with a named ergonomic layout. The order follows the template.',

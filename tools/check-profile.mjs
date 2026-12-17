@@ -24,6 +24,7 @@ const expected = [
   'xros_request_snapshot',
   'xros_save_capsule',
   'xros_switch_capsule',
+  'xros_arrange_pointed',
   'xros_apply_layout',
   'xros_apply_layout_theme',
   'xros_diagnose_scene',
@@ -34,7 +35,7 @@ const expected = [
 ];
 const root = fileURLToPath(new URL('../', import.meta.url));
 
-async function inspect(installation, patch, checkMode) {
+async function inspect(installation, patch, checkMode, provider, model) {
   const { runProfile } = await import(pathToFileURL(join(installation, 'lib/profile-boot.js')));
   const { createLaunchEnvironmentSnapshot } = await import(
     pathToFileURL(join(installation, 'node_modules/@deepseek-ai/dsh-launch-environment/lib/index.js'))
@@ -55,7 +56,7 @@ async function inspect(installation, patch, checkMode) {
         .sort(),
       expected.toSorted(),
     );
-    assert.deepEqual(selection, { provider: 'deepseek-official', model: 'deepseek-flash' });
+    assert.deepEqual(selection, { provider, model });
     const signal = AbortSignal.timeout(12_000);
     const call = (name, args) => tools.get(name).execute(args, { signal });
     assert.throws(() => call('xros_apply_layout', { template: '../bash' }), /typed contract/u);
@@ -82,6 +83,11 @@ async function inspect(installation, patch, checkMode) {
       const bridge = ctx.get('xrosBridge');
       const scene = await bridge.scene(signal);
       assert.ok(scene.windows.length >= 2);
+      assert.deepEqual(await call('xros_arrange_pointed', { intent: 'compare' }),
+        { applied: false, rejection: 'point_again' });
+      assert.equal(scene.aim.length, 1);
+      assert.deepEqual(await call('xros_arrange_pointed', { intent: 'read' }), { applied: true });
+      assert.deepEqual(await call('xros_undo_scene', {}), { applied: true });
       for (const [slot, preset, window] of [
         ['reading', 'liuxia', scene.windows[0]],
         ['desk', 'xingye', scene.windows[1]],
@@ -120,7 +126,7 @@ async function inspect(installation, patch, checkMode) {
     console.log(
       JSON.stringify({
         profile: 'xros',
-        model: selection.model,
+        provider, model,
         toolCount: expected.length,
         invalidArgumentsRejected: 7,
         checkMode,
@@ -132,7 +138,7 @@ async function inspect(installation, patch, checkMode) {
 }
 
 if (process.argv[2] === '--inspect') {
-  await inspect(process.argv[3], process.argv[4], process.argv[5]);
+  await inspect(...process.argv.slice(3));
 } else {
   const [binary, scratch, bridge, socket, widgets, ...extra] = process.argv.slice(2);
   if (
@@ -149,7 +155,7 @@ if (process.argv[2] === '--inspect') {
   const installation = dirname(dirname(await realpath(binary)));
   const manifest = JSON.parse(await readFile(join(installation, 'package.json'), 'utf8'));
   assert.equal(manifest.name, '@deepseek-ai/dsh');
-  assert.equal(manifest.version, '0.2.2-rc.3');
+  assert.equal(spawnSync(binary, ['--version'], { encoding: 'utf8' }).stdout.trim(), manifest.version);
   const trial = await mkdtemp(join(resolve(scratch), 'xros-check-'));
   try {
     const dshHome = join(trial, 'profile-home');
@@ -192,9 +198,16 @@ if (process.argv[2] === '--inspect') {
         '--inspect',
         installation,
         patch,
-        widgets ? 'widgets' : bridge ? 'scene' : 'offline',
+        widgets ? 'widgets' : bridge ? 'scene' : 'offline', 'deepseek-official', 'deepseek-flash',
       ]),
     );
+    for (const [provider, model] of [['openai', 'gpt-4.1-mini'], ['anthropic', 'claude-sonnet-4-6']]) {
+      env.DSH_HOME = join(trial, provider);
+      run(process.execPath, [join(root, 'tools/prepare-profile.mjs'), env.DSH_HOME, resolve(binary), provider, model]);
+      process.stdout.write(run(process.execPath, [
+        join(root, 'tools/check-profile.mjs'), '--inspect', installation, patch, 'offline', provider, model,
+      ]));
+    }
   } finally {
     await rm(trial, { recursive: true });
   }

@@ -234,7 +234,7 @@ def trial(name, args, base, profile, env):
                 )
             )
         time.sleep(0.25)
-        if name == "multisurface_deixis":
+        if name in ("multisurface_deixis", "offline"):
             command(wm, "aim window:" + surfaces.generation + ":a")
         before = command(wm, "state")
         observed = {}
@@ -559,7 +559,10 @@ def main():
             (profile / ".credentials.yaml").symlink_to(
                 Path.home() / ".dsh/.credentials.yaml"
             )
+        (base / "xr").mkdir()
+        (base / "xr/environments").symlink_to(ROOT.parent / "xr-environments/environments")
         env = dict(
+            XDG_DATA_DIRS=str(base) + ":/usr/share",
             PATH=str(Path(args.dsh).parent) + ":/usr/bin:/bin",
             HOME=tmp,
             DSH_HOME=str(profile),

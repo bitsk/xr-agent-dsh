@@ -2,9 +2,14 @@
 
 Managed `@deepseek-ai/dsh` `xros` profile and typed Cordis plugins for openKylin XR 1.0 (Project Lumen / 知微 · Cortex).
 
-The xros profile targets DSH `0.2.2-rc.3` and selects
-`deepseek-official/deepseek-flash`. Its Cordis tree explicitly lists its core
-services, nineteen XROS tools and the three native goal controls. The allowlist excludes shell, terminal,
+The xros profile is verified with DSH `0.2.2-rc.3`. It defaults to
+`deepseek-official/deepseek-flash`. The worker renders the requested model
+and one provider plugin into a disposable profile. DeepSeek uses its native
+adapter, OpenAI and Anthropic use the bundled pi-ai adapter. Keys stay out
+of the profile. All three routes register 21 XROS tools and three native
+goal controls. `xros_arrange_pointed` reads the current rays and focus,
+validates target counts and requests a reversible layout from the WM.
+The allowlist excludes shell, terminal,
 filesystem, web, workflow, arbitrary Cordis tools, and local session
 persistence. The bridge executable and Unix socket come from operator-supplied
 `XROS_BRIDGE_EXECUTABLE` and `XROS_BRIDGE_SOCKET`. The child process receives
@@ -86,11 +91,16 @@ handle. The output records classifications, tool names and elapsed wall time.
 
 The installed 知微 capsule opens from the Dock, the rendered companion or a
 half-second hold of the controller Back button. The four intent chips and
-text entry submit to the managed xros DSH socket. While the capsule is open
-its A2XRUI status card follows the companion. Speech uses PipeWire and an
-optional local Vosk Chinese model in `/usr/share/vosk/models/cn` with the
-Python vosk module. Holding the microphone button records at most 15 seconds
-in memory. Only the transcript goes to the managed agent. On installations
-without that model, the capsule shows the text and chip alternatives.
+text entry submit tasks through the user settings broker. Closing the capsule
+detaches the view. Reopening follows the last unfinished turn while the
+broker retains it. Use the cancel action to stop the task. The companion
+displays a progress card while the capsule is open.
+
+Hold the microphone to record through PipeWire. Local recognition needs
+`pw-record`, the Python vosk module and a Chinese model under
+`/usr/share/vosk/models/cn`. Up to 15 seconds of mono PCM stay in memory.
+Release to append the transcript to an editable draft. Only an explicit
+send submits the text. Losing capture discards the recording. Missing
+speech components leave text and chips available.
 `xr-zhiwei --status` reports capability and current listening/working state
 without opening a window or recording audio.

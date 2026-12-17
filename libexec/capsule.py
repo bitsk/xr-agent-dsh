@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import threading
+import time
 from gi.repository import GLib, Gio
 
 MODEL = Path('/usr/share/vosk/models/cn')
@@ -31,7 +32,7 @@ def runtime():
 
 
 def can_listen():
-    return (MODEL.is_dir() and importlib.util.find_spec('vosk') is not None
+    return ((MODEL / 'am/final.mdl').is_file() and importlib.util.find_spec('vosk') is not None
             and shutil.which('pw-record') is not None)
 
 
@@ -50,32 +51,15 @@ def current_status():
     return state
 
 
-def stream_dsh(prompt, update, connected):
-    final = None
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
-        peer.settimeout(180)
-        peer.connect(str(runtime() / 'xr-cognitive/xr-agent-dsh.sock'))
-        connected(peer)
-        peer.sendall(json.dumps({'prompt': prompt}, ensure_ascii=False).encode() + b'\n')
-        peer.shutdown(socket.SHUT_WR)
-        with peer.makefile('rb') as source:
-            while line := source.readline(131073):
-                if len(line) > 131072 or not line.endswith(b'\n'):
-                    raise ValueError('invalid event record')
-                event = json.loads(line)
-                if not isinstance(event, dict):
-                    raise ValueError('invalid event')
-                if event.get('ok') is False:
-                    raise ValueError('request refused')
-                if event.get('type') == 'tool_call':
-                    update('正在调用空间工具…')
-                elif event.get('type') == 'tool_result':
-                    update('已收到工具结果，正在整理…')
-                elif event.get('type') == 'final':
-                    final = event.get('text') or ('指令已完成。' if event.get('reason') == 'stop' else None)
-    if not isinstance(final, str) or not final.strip():
-        raise ValueError('no final result')
-    return ' '.join(final.split())[:500]
+def task_request(**value):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as peer:
+        peer.settimeout(35)
+        peer.connect(str(runtime() / 'xr-settings/control.sock'))
+        peer.sendall(json.dumps(dict(action='zhiwei_task', value=value), ensure_ascii=False).encode())
+        reply = json.loads(peer.recv(65536))
+        if reply.get('ok') is not True:
+            raise ValueError('task unavailable')
+        return reply['result']
 
 
 def play_cue():
@@ -153,7 +137,7 @@ class Capsule:
         self.loop = GLib.MainLoop()
         self.aura = Aura()
         self.busy = self.closed = False
-        self.peer = self.recorder = self.record_timer = self.voice_model = None
+        self.task_id = self.recorder = self.record_timer = self.voice_model = None
         self.entry = self.preedit = ''
         self.shift = self.control = False
         self.ime = None
@@ -161,16 +145,19 @@ class Capsule:
         self.stage = 0
         self.label = '待命中'
         self.speech = can_listen()
+        self.discard_voice = False
 
     def publish(self):
         if self.closed:
             return
+        if self.summary.startswith('核对后发送 · '):
+            self.summary = ('核对后发送 · ' + self.entry) if self.entry else READY
         state = dict(listening=self.recorder is not None, working=self.busy)
         tmp = runtime() / 'xr-zhiwei.new'
         tmp.write_text(json.dumps(state))
         tmp.replace(runtime() / 'xr-zhiwei.json')
         print(json.dumps(dict(**state, speech=self.speech, entry=self.entry, preedit=self.preedit,
-              summary=self.summary, stage=self.stage, label=self.label),ensure_ascii=False),
+              summary=self.summary, stage=self.stage, label=self.label, cancellable=bool(self.task_id)),ensure_ascii=False),
               file=self.view.stdin, flush=True)
 
     def status(self):
@@ -186,13 +173,14 @@ class Capsule:
 
     def finish(self, text, ok):
         self.busy = False
+        self.task_id = None
         self.label = '已完成' if ok else '指令未完成'
         self.message(text, None)
         return False
 
     def send(self, prompt):
         prompt = prompt.strip()
-        if not prompt or len(prompt.encode()) > 6000 or self.busy:
+        if not prompt or len(prompt.encode()) > 6000 or self.busy or self.closed:
             return
         self.entry = self.preedit = ''
         if self.ime:
@@ -200,25 +188,45 @@ class Capsule:
         self.busy = True
         self.label = '执行中'
         self.message('正在执行 · ' + prompt[:42], 1)
+        self.follow(prompt)
+
+    def follow(self, prompt=None):
+        marker = runtime() / 'xr-zhiwei-task'
         def progress(msg):
-            self.label = '正在调用工具'
+            self.label = '执行中'
             return self.message(msg, 2)
         def worker():
             try:
-                result = stream_dsh(prompt,lambda m: GLib.idle_add(progress,m),self.connected)
-                ok = True
-            except (ValueError,OSError,TypeError) as error:
-                print('DSH:',type(error).__name__,file=sys.stderr)
-                result, ok = '指令未完成，请检查受管知微服务与网络后重试。', False
-            finally:
-                self.peer = None
-            GLib.idle_add(self.finish,result,ok)
-        threading.Thread(target=worker,daemon=True).start()
-
-    def connected(self, peer):
-        self.peer = peer
-        if self.closed:
-            raise OSError('closed')
+                if prompt is None:
+                    task = task_request(op='read', id=marker.read_text())
+                else:
+                    task = task_request(op='start', prompt=prompt)
+                    marker.write_text(task['id'])
+                self.task_id = task['id']
+                previous = None
+                while task['status'] == 'running':
+                    if self.closed:
+                        return
+                    events = task['events']
+                    if events != previous:
+                        previous = events
+                        using_tool = events and events[-1]['type'] == 'tool_call'
+                        GLib.idle_add(progress, '正在调用空间工具…' if using_tool else '正在处理任务…')
+                    time.sleep(.3)
+                    task = task_request(op='read', id=self.task_id)
+                if self.closed:
+                    return
+                marker.unlink(missing_ok=True)
+                ok = task['status'] == 'completed'
+                result = (' '.join(task['text'].split())[:500] if ok else
+                          '任务已取消。' if task['status'] == 'cancelled' else
+                          '任务未完成，请检查知微设置中的模型、密钥和网络。')
+            except (ValueError, OSError, TypeError, KeyError):
+                if prompt is None:
+                    marker.unlink(missing_ok=True)
+                result, ok = '无法读取知微任务，请检查会话服务。', False
+            GLib.idle_add(self.finish, result, ok)
+        threading.Thread(target=worker, daemon=True).start()
 
     def focus_input(self):
         if self.ime is None:
@@ -290,12 +298,23 @@ class Capsule:
             self.focus_input()
         elif action=='keyboard':
             self.key(event)
+        elif action=='cancel' and self.task_id:
+            task_id = self.task_id
+            def cancel():
+                try:
+                    task_request(op='cancel', id=task_id)
+                except (OSError, ValueError):
+                    GLib.idle_add(self.message, '取消请求未获确认。', None)
+            threading.Thread(target=cancel, daemon=True).start()
         elif action=='send':
             self.send(self.entry)
         elif action.startswith('chip:'):
             self.send(CHIPS[int(action[5:])][1])
         elif action=='voice-start':
             self.record_start()
+        elif action=='voice-cancel':
+            self.discard_voice = True
+            self.record_stop()
         elif action=='voice-stop':
             self.record_stop()
         return False
@@ -313,6 +332,7 @@ class Capsule:
         except (ImportError, OSError):
             self.message('语音输入暂不可用，请使用文字。', None)
             return
+        self.discard_voice = False
         self.recorder = proc
         self.status()
         self.message('正在听，松开结束。', 1)
@@ -320,21 +340,43 @@ class Capsule:
 
         def recognize():
             try:
-                # Capture immediately while the model loads. Maximum 15 s, memory only.
+                # Bound PCM even if the main loop timer fires late.
                 with proc.stdout:
-                    pcm = proc.stdout.read(16_000 * 2 * 16)
+                    pcm = proc.stdout.read(16_000 * 2 * 15)
+                if proc.poll() is None:
+                    proc.terminate()
                 proc.wait()
+                if self.discard_voice or self.closed or not pcm:
+                    GLib.idle_add(self.recognized, '')
+                    return
                 if self.voice_model is None:
-                    self.voice_model = vosk.Model(str(MODEL))
-                rec = vosk.KaldiRecognizer(self.voice_model, 16000)
-                rec.AcceptWaveform(pcm)
-                words = json.loads(rec.FinalResult()).get('text', '').strip()
-            except (OSError, RuntimeError, ValueError):
+                    # Vosk reports a failed native model load as a plain Exception.
+                    try:
+                        self.voice_model = vosk.Model(str(MODEL))
+                    except Exception:
+                        GLib.idle_add(self.voice_unavailable)
+                        return
+                try:
+                    rec = vosk.KaldiRecognizer(self.voice_model, 16000)
+                    rec.AcceptWaveform(pcm)
+                    result = rec.FinalResult()
+                except Exception:
+                    GLib.idle_add(self.voice_unavailable)
+                    return
+                words = json.loads(result).get('text', '').strip()
+            except (OSError, RuntimeError, ValueError, TypeError, AttributeError):
                 words = ''
             GLib.idle_add(self.recognized, words)
         self.busy = True
         self.status()
         threading.Thread(target=recognize, daemon=True).start()
+
+    def voice_unavailable(self):
+        if not self.closed:
+            self.record_stop()
+            self.speech = self.busy = False
+            self.message('离线语音模型加载失败，请使用文字。', None)
+        return False
 
     def record_timeout(self):
         self.record_timer = None
@@ -356,9 +398,19 @@ class Capsule:
         if not self.closed:
             self.record_stop()
             self.busy = False
-            self.status()
-            if words:
-                self.send(words)
+            self.label = '待命中'
+            if self.discard_voice:
+                self.message('已取消录音。', None)
+            elif words:
+                draft = self.entry + words
+                if len(draft) > 1500 or len(draft.encode()) > 6000:
+                    self.message('输入已满，请先缩短草稿。', None)
+                    return False
+                self.entry = draft
+                self.aura.show('已转为文字，请核对后发送。', None)
+                self.summary = '核对后发送 · ' + draft
+                self.stage = 0
+                self.publish()
             else:
                 self.message('没有识别到语音，请重试或输入文字。', None)
         return False
@@ -380,6 +432,10 @@ class Capsule:
                     GLib.idle_add(self.loop.quit)
             threading.Thread(target=read_view,daemon=True).start()
             try:
+                if (runtime()/'xr-zhiwei-task').exists():
+                    self.busy = True
+                    self.label = '恢复任务'
+                    self.follow()
                 self.publish()
                 self.aura.show('知微已唤醒',None)
                 threading.Thread(target=play_cue,daemon=True).start()
@@ -387,9 +443,6 @@ class Capsule:
             finally:
                 self.closed=True
                 self.record_stop()
-                if self.peer:
-                    try: self.peer.shutdown(socket.SHUT_RDWR)
-                    except OSError: pass
                 self.aura.close()
                 self.view.stdin.close()
                 self.view.wait()

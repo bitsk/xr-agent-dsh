@@ -220,9 +220,17 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
         "input-tray",
         "send",
         [536., 4., 52., 52.],
-        "mail-send-symbolic",
-        "send",
-        !busy && !draft.trim().is_empty(),
+        if state["cancellable"] == true {
+            "ukui-xr-close"
+        } else {
+            "mail-send-symbolic"
+        },
+        if state["cancellable"] == true {
+            "cancel"
+        } else {
+            "send"
+        },
+        state["cancellable"] == true || !busy && !draft.trim().is_empty(),
     );
     s
 }
@@ -342,7 +350,7 @@ fn main() -> Result<()> {
                     Some("SessionEnding") => break,
                     Some("Cancel") => {
                         if pressed.remove("voice").is_some_and(|s| s.pressed) {
-                            println!("{}", json!({"action":"voice-stop"}));
+                            println!("{}", json!({"action":"voice-cancel"}));
                         }
                         pressed.clear();
                     }
@@ -409,7 +417,7 @@ fn main() -> Result<()> {
         }
     }
     if pressed.get("voice").is_some_and(|s| s.pressed) {
-        println!("{}", json!({"action":"voice-stop"}));
+        println!("{}", json!({"action":"voice-cancel"}));
     }
     Ok(())
 }
