@@ -82,6 +82,7 @@ class Playback:
         self.sink = sink
         self.finished = finished
         self.stop_event = threading.Event()
+        self.paused = threading.Event()
         self.synth = self.player = None
 
     def start(self):
@@ -92,6 +93,28 @@ class Playback:
         for proc in (self.player, self.synth):
             if proc and proc.poll() is None:
                 proc.kill()
+
+    def stream(self, synth, player):
+        # Pace 40 ms of mono S16 at a time. Keep PipeWire alive with silence
+        # while checking an onset. Backpressure holds Piper at the same word.
+        silence = bytes(1280)
+        cursor = time.monotonic()
+        end = cursor + 110
+        while not self.stop_event.is_set() and time.monotonic() < end:
+            if self.paused.is_set():
+                chunk = silence
+            else:
+                if not select.select([synth.stdout], [], [], .04)[0]:
+                    continue
+                chunk = os.read(synth.stdout.fileno(), len(silence))
+                if not chunk:
+                    player.stdin.close()
+                    return synth.wait(timeout=3) == 0 and player.wait(timeout=5) == 0
+            player.stdin.write(chunk)
+            player.stdin.flush()
+            cursor = max(cursor, time.monotonic()) + len(chunk) / 32000
+            self.stop_event.wait(max(0., cursor - time.monotonic() - .08))
+        return False
 
     def run(self):
         ok = False
@@ -108,17 +131,16 @@ class Playback:
                     synth.kill()
                     return
                 with subprocess.Popen(['pw-play', *target, '--raw', '--rate=16000', '--format=s16',
-                                       '--channels=1', '--latency=40ms', '-'], stdin=synth.stdout,
+                                       '--channels=1', '--latency=40ms', '-'], stdin=subprocess.PIPE,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as player:
                     self.player = player
-                    synth.stdout.close()
                     if self.stop_event.is_set():
                         self.stop()
                         return
                     try:
                         synth.stdin.write((phrase + '\n').encode())
                         synth.stdin.close()
-                        ok = synth.wait(timeout=110) == 0 and player.wait(timeout=12) == 0
+                        ok = self.stream(synth, player)
                     finally:
                         if not ok:
                             self.stop()

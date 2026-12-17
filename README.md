@@ -127,9 +127,10 @@ and a detected worn-to-removed transition also end capture. Sensitive commands
 require review, and voice cannot grant a Trusted Gate approval.
 
 The assistant reads replies through a local Piper voice. Interrupt with speech
-during conversation or use 停止播报. An interruption needs speech
-continuing after the player stops. Unconfirmed fragments and phrases shorter
-than four characters around playback prompt a repeat. Stop controls remain
+during conversation or use 停止播报. Speech temporarily pauses the audio stream.
+If the user continues speaking, the player stops and a new turn begins.
+Echo and unconfirmed fragments resume the paused audio. Short fragments
+near playback never start another task. Stop controls remain
 local and sensitive requests require manual review. 朗读回复 also works after a text task
 without opening the microphone. The private WebRTC echo canceller routes
 only the assistant player to its reference sink. If the graph is unavailable

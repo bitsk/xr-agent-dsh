@@ -268,22 +268,28 @@ class Capsule:
         }
         if event in ended:
             self.end_dialog(ended[event])
+        elif event == 'ready' and self.resume_playback():
+            return False
         elif event == 'ready' and not self.busy:
             self.label = '连续聆听'
             self.message('请说话，停顿后自动发送。说“结束对话”即可关麦。', None)
         elif event == 'onset':
-            self.stop_playback(interrupted=True)
+            if self.playback:
+                self.playback.paused.set()
+                dialog.tail_until = time.monotonic() + .4
+                dialog.echo_until = time.monotonic() + 2
+                dialog.speaking = False
             self.label = '正在听'
             self.publish()
         elif event == 'decoding':
             self.label = '本机识别'
             self.publish()
         elif event in ('words', 'brief'):
-            self.stop_playback()
             command = words.strip(' ，。！？.!?')
             if command in ('结束', '关麦', '结束对话', '退出对话', '关闭麦克风', '停止对话', '结束连续对话', '停止聆听'):
                 self.end_dialog('连续对话已结束。')
             elif command in ('停止', '停一下', '请停一下', '停止播放', '停止朗读', '停止播报', '别说了'):
+                self.stop_playback()
                 dialog.pending = ''
                 self.label = '连续聆听'
                 self.message('已停播。继续说话，或说“结束对话”。', None)
@@ -292,22 +298,33 @@ class Capsule:
                 self.entry = words
                 self.publish()
             elif event == 'brief':
-                self.label = '连续聆听'
-                self.message('插话不清晰，未发送。请再说一次。', None)
+                if not self.resume_playback():
+                    self.label = '连续聆听'
+                    self.message('插话不清晰，未发送。请再说一次。', None)
             elif self.busy:
                 dialog.pending = words
                 self.label = '等待下一轮'
                 self.publish()
             else:
+                self.stop_playback()
                 self.send(words)
         return False
 
-    def stop_playback(self, interrupted=False):
+    def resume_playback(self):
+        if not self.playback or not self.playback.paused.is_set():
+            return False
+        self.dialog.speaking = True
+        self.playback.paused.clear()
+        self.label = '播报中'
+        self.publish()
+        return True
+
+    def stop_playback(self):
         if self.playback:
             self.playback.stop()
             self.playback = None
             if self.dialog:
-                self.dialog.tail_until = time.monotonic() + (.25 if interrupted else 1.)
+                self.dialog.tail_until = time.monotonic() + 1.
                 self.dialog.echo_until = time.monotonic() + 2
                 self.dialog.speaking = False
                 self.dialog.activity = time.monotonic()
