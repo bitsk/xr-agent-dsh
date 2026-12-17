@@ -272,16 +272,16 @@ class Capsule:
             self.label = '连续聆听'
             self.message('请说话，停顿后自动发送。说“结束对话”即可关麦。', None)
         elif event == 'onset':
-            self.stop_playback()
+            self.stop_playback(interrupted=True)
             self.label = '正在听'
             self.publish()
         elif event == 'decoding':
             self.label = '本机识别'
             self.publish()
-        elif event == 'words':
+        elif event in ('words', 'brief'):
             self.stop_playback()
             command = words.strip(' ，。！？.!?')
-            if command in ('结束对话', '退出对话', '关闭麦克风', '停止对话', '结束连续对话', '停止聆听'):
+            if command in ('结束', '关麦', '结束对话', '退出对话', '关闭麦克风', '停止对话', '结束连续对话', '停止聆听'):
                 self.end_dialog('连续对话已结束。')
             elif command in ('停止', '停一下', '请停一下', '停止播放', '停止朗读', '停止播报', '别说了'):
                 dialog.pending = ''
@@ -291,6 +291,9 @@ class Capsule:
                 self.end_dialog('此操作需要核对。已关麦，请检查草稿后手动发送。')
                 self.entry = words
                 self.publish()
+            elif event == 'brief':
+                self.label = '连续聆听'
+                self.message('插话太短，未发送。请再说一次。', None)
             elif self.busy:
                 dialog.pending = words
                 self.label = '等待下一轮'
@@ -299,12 +302,12 @@ class Capsule:
                 self.send(words)
         return False
 
-    def stop_playback(self):
+    def stop_playback(self, interrupted=False):
         if self.playback:
             self.playback.stop()
             self.playback = None
             if self.dialog:
-                self.dialog.tail_until = time.monotonic() + .35
+                self.dialog.tail_until = time.monotonic() + (.25 if interrupted else 1.)
                 self.dialog.echo_until = time.monotonic() + 2
                 self.dialog.speaking = False
                 self.dialog.activity = time.monotonic()

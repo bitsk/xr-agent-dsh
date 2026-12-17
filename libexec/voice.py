@@ -209,6 +209,11 @@ class Conversation:
             cfg.silero_vad.max_speech_duration = 14
             cfg.silero_vad.threshold = .32
             vad = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=18)
+            # A brief residual from the loudspeaker can look like a syllable.
+            # Require sustained speech to interrupt, without delaying normal turns.
+            cfg.silero_vad.min_speech_duration = .32
+            cfg.silero_vad.threshold = .42
+            interrupt = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=18)
             graph = self.graph(route)
             for _ in range(15):
                 if self.stopped.wait(.1):
@@ -230,7 +235,7 @@ class Conversation:
             calibrated, default = route
             mic = capture(calibrated[1], calibrated[2]) if calibrated else capture(default)
             filtered = capture(self.source)
-            self.listen(mic.stdout, filtered.stdout, graph, model, vad, route)
+            self.listen(mic.stdout, filtered.stdout, graph, model, vad, interrupt, route)
         except (OSError, ValueError, ImportError, RuntimeError, AttributeError, KeyError,
                 TypeError, subprocess.SubprocessError) as error:
             print('ZHIWEI_DIALOG failure=' + type(error).__name__, file=sys.stderr)
@@ -247,10 +252,11 @@ class Conversation:
                     if proc.stdout:
                         proc.stdout.close()
 
-    def listen(self, mic, filtered, graph, model, vad, route):
+    def listen(self, mic, filtered, graph, model, normal, interrupt, route):
         sensor = next(Path('/sys/bus/iio/devices').glob('*/in_proximity0_near_raw'), None)
         worn = False
         active = False
+        vad = normal
         # Keep both taps on the same PipeWire device clock. WebRTC suppresses
         # quiet syllables on these mics, so use its output only during playback.
         frames = {mic: bytearray(), filtered: bytearray()}
@@ -280,6 +286,12 @@ class Conversation:
                     self.notify('muted')
                     return
             source = filtered if self.speaking or now < self.tail_until else mic
+            detector = interrupt if source is filtered else normal
+            if not active and vad is not detector:
+                vad.reset()
+                vad = detector
+                recent.clear()
+                peak = 2048
             for stream in select.select(list(frames), [], [], .10)[0]:
                 frame = frames[stream]
                 data = stream.read(1024 - len(frame))
@@ -332,6 +344,8 @@ class Conversation:
                 self.activity = time.monotonic()
                 if not words or is_echo(words, reply):
                     self.notify('ready')
+                elif reply and len(words.strip(' ，。！？.!?')) < 4:
+                    self.notify('brief', words)
                 else:
                     self.notify('words', words)
 
