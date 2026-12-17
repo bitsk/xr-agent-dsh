@@ -293,7 +293,7 @@ class Capsule:
                 self.publish()
             elif event == 'brief':
                 self.label = '连续聆听'
-                self.message('插话太短，未发送。请再说一次。', None)
+                self.message('插话不清晰，未发送。请再说一次。', None)
             elif self.busy:
                 dialog.pending = words
                 self.label = '等待下一轮'

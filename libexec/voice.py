@@ -211,7 +211,7 @@ class Conversation:
             vad = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=18)
             # WebRTC also attenuates near-end speech during double talk. Keep
             # this detector independent and reject ambiguous fragments below.
-            cfg.silero_vad.threshold = .22
+            cfg.silero_vad.threshold = .30
             interrupt = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=18)
             graph = self.graph(route)
             for _ in range(15):
@@ -262,8 +262,9 @@ class Conversation:
         opened = self.activity = time.monotonic()
         last_audio = dict.fromkeys(frames, opened)
         recent = deque(maxlen=15 * 16000 // 512)
-        peak = 256
+        peak = 1024
         reply = ''
+        continued = False
         check = 0.
         while not self.stopped.is_set():
             now = time.monotonic()
@@ -290,7 +291,7 @@ class Conversation:
                 vad.reset()
                 vad = detector
                 recent.clear()
-                peak = 256
+                peak = 1024
             for stream in select.select(list(frames), [], [], .10)[0]:
                 frame = frames[stream]
                 data = stream.read(1024 - len(frame))
@@ -312,22 +313,31 @@ class Conversation:
                 self.notify('ready')
             pcm = array.array('h', frame)
             recent.append(pcm)
-            # A distant voice on the calibrated channel may only peak at 130
-            # in signed 16-bit PCM. Limit amplification of playback residuals.
-            floor = 2048 if source is filtered else 256
+            # Cap the boost at 32x on quiet inputs and 16x during playback.
+            # Larger gains can turn a stationary noise floor into false turns.
+            floor = 2048 if vad is interrupt else 1024
             peak = max(floor, peak * .98, max(map(abs, pcm)))
-            vad.accept_waveform([v / peak for v in pcm])
+            signal = [v / peak for v in pcm]
+            vad.accept_waveform(signal)
+            # After silencing the player, check for speech independent of the
+            # loudspeaker. Echo alone must not trigger a new model request.
+            if active and vad is interrupt and source is mic and not continued:
+                normal.accept_waveform(signal)
+                continued = normal.is_speech_detected()
             frame.clear()
             if vad.is_speech_detected():
                 self.activity = now
                 if not active:
                     active = True
+                    continued = vad is normal
                     reply = self.reply if self.speaking or now < self.echo_until else ''
                     self.notify('onset')
             while not vad.empty():
                 length = len(vad.front.samples)
                 vad.pop()
                 active = False
+                if vad is interrupt:
+                    normal.reset()
                 if length >= 14 * 16000:
                     self.notify('too_long')
                     return
@@ -345,7 +355,7 @@ class Conversation:
                 self.activity = time.monotonic()
                 if not words or is_echo(words, reply):
                     self.notify('ready')
-                elif reply and len(words.strip(' ，。！？.!?')) < 4:
+                elif reply and (not continued or len(words.strip(' ，。！？.!?')) < 4):
                     self.notify('brief', words)
                 else:
                     self.notify('words', words)
