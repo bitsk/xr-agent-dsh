@@ -36,36 +36,29 @@ def runtime():
 
 def can_listen():
     return ((MODEL / 'model.int8.onnx').is_file() and (MODEL / 'tokens.txt').is_file()
-            and importlib.util.find_spec('sherpa_onnx') is not None and shutil.which('pw-record') is not None)
+            and importlib.util.find_spec('sherpa_onnx') is not None
+            and all(shutil.which(cmd) for cmd in ('pw-record', 'wpctl')))
 
 
 def microphone():
     """Select a calibrated physical channel only for its configured default source."""
+    default = voice.default_node('@DEFAULT_AUDIO_SOURCE@')
+    volume = subprocess.check_output(['wpctl', 'get-volume', '@DEFAULT_AUDIO_SOURCE@'],
+                                     env=dict(os.environ, LC_ALL='C'), text=True, timeout=1)
+    if '[MUTED]' in volume:
+        raise PermissionError('default microphone muted')
     try:
         routes = json.loads(Path('/etc/xr/zhiwei-microphone.json').read_text())
     except FileNotFoundError:
-        return []
-
-    def wpctl(command):
-        out = subprocess.run(['wpctl', command, '@DEFAULT_AUDIO_SOURCE@'], check=True,
-                             text=True, capture_output=True, timeout=1,
-                             env=dict(os.environ, LC_ALL='C'))
-        return out.stdout
-
-    for line in wpctl('inspect').splitlines():
-        name, _, value = line.lstrip(' *').partition(' = ')
-        if name == 'node.name':
-            route = routes.get(value.strip('"'))
-            if route is None:
-                return []
-            target, channel = route['target'], route['channel']
-            if not target.startswith('alsa_input.') or channel not in ('FL', 'FR'):
-                raise ValueError('invalid physical capture route')
-            if '[MUTED]' in wpctl('get-volume'):
-                raise PermissionError('default microphone muted')
-            return ['--target', target, '--channel-map=' + channel,
-                    '--properties', '{ node.dont-fallback = true node.dont-reconnect = true }']
-    raise ValueError('no default microphone')
+        routes = {}
+    route = routes.get(default)
+    if route is None:
+        return [], default
+    target, channel = route['target'], route['channel']
+    if not target.startswith('alsa_input.') or channel not in ('FL', 'FR'):
+        raise ValueError('invalid physical capture route')
+    return ['--target', target, '--channel-map=' + channel,
+            '--properties', '{ node.dont-fallback = true node.dont-reconnect = true }'], default
 
 
 def load_recognizer(model):
@@ -221,13 +214,9 @@ class Capsule:
 
     def input_route(self):
         try:
-            volume = subprocess.check_output(['wpctl', 'get-volume', '@DEFAULT_AUDIO_SOURCE@'],
-                                             env=dict(os.environ, LC_ALL='C'), text=True, timeout=1)
-            if '[MUTED]' not in volume:
-                return microphone(), voice.default_node('@DEFAULT_AUDIO_SOURCE@')
+            return microphone()
         except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError, KeyError):
             return None
-        return None
 
     def talk(self):
         if self.dialog:
@@ -542,7 +531,11 @@ class Capsule:
             return
         try:
             self.prepare_voice()
-            route = microphone()
+            selection = microphone()
+            route, default = selection
+            if not route:
+                route = ['--target', default, '--properties',
+                         '{ node.dont-fallback = true node.dont-reconnect = true }']
             proc = subprocess.Popen(['pw-record', *route, '--raw', '--rate=16000', '--channels=1', '--format=s16', '-'],
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except PermissionError:
@@ -568,14 +561,9 @@ class Capsule:
                 if self.discard_voice or self.closed or not pcm:
                     GLib.idle_add(self.recognized, '')
                     return
-                if route:
-                    try:
-                        unchanged = microphone() == route
-                    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
-                        unchanged = False
-                    if not unchanged:
-                        GLib.idle_add(self.recognized, '')
-                        return
+                if self.input_route() != selection:
+                    GLib.idle_add(self.recognized, '')
+                    return
                 # Prewarm on capsule open. Never wait for the model on the UI thread.
                 model = self.voice_model.result(timeout=30)
                 if self.discard_voice or self.closed:

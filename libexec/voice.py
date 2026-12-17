@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Local speech processing. Only complete, user-originated text leaves this module."""
 import array
+from collections import deque
 from difflib import SequenceMatcher
 import json
 import os
@@ -19,7 +20,7 @@ from gi.repository import GLib
 RESOURCES = Path('/usr/share/xr-zhiwei-speech/dialog')
 PIPER = Path(__file__).with_name('piper') / 'piper'
 THEMES = {
-    '星野': '星野|新野|信野|行也|星夜|兴业|星也|新业|心野',
+    '星野': '星野|新野|信野|行也|星夜|兴业|星也|新业|心野|心与',
     '晴空': '晴空|清空|青空|晴孔',
     '流霞': '流霞|游侠|刘霞|留霞|留下|流下|刘侠',
     '灵透': '灵透|零透|玲透|灵头|领头',
@@ -27,7 +28,7 @@ THEMES = {
 }
 THEME_NAMES = {word: theme for theme, choices in THEMES.items() for word in choices.split('|')}
 THEME = re.compile('(' + '|'.join(THEME_NAMES) + ')(天象|天下|天向|天享|天相|天空|主题|场景)')
-NAME = r'(?:之微|之维|之为|之卫|知为|知维|知威|知薇|智微|志微)'
+NAME = r'(?:之微|之维|之为|之卫|知为|知维|知威|知薇|智微|志微|声微)'
 
 
 def spatial_text(text):
@@ -37,6 +38,7 @@ def spatial_text(text):
     text = re.sub(r'^(你好[，, ]*|唤醒|呼叫)' + NAME + r'(?=$|[，,。 ]|请|帮我)', r'\1知微', text)
     text = re.sub(r'(打开|连接|启动|关闭)(?:灵溪|灵西|零系|灵犀)(?=跨端|投屏|连接|面板)', r'\1灵犀', text)
     text = re.sub(r'(灵犀|灵溪|灵西)跨(?:段|断|端)', '灵犀跨端', text)
+    text = re.sub(r'^(打开|启动|连接)联系客端$', r'\1灵犀跨端', text)
 
     def theme(match):
         prefix = text[:match.start()]
@@ -181,6 +183,7 @@ class Conversation:
         # Private virtual nodes have no default priority. Only our player targets this sink.
         props = {
             'library.name': 'aec/libspa-aec-webrtc',
+            'audio.rate': 48000, 'node.latency': '1024/48000',
             'audio.channels': 1, 'audio.position': ['MONO'],
             'capture.props': {'target.object': source, 'node.dont-fallback': True,
                               'audio.position': [channel], 'stream.dont-remix': bool(route)},
@@ -216,6 +219,7 @@ class Conversation:
                     break
             else:
                 raise RuntimeError('AEC nodes unavailable')
+
             def capture(name, channel=None):
                 mapping = [channel] if channel else []
                 return subprocess.Popen(['pw-record', '--target', name, *mapping, '--properties',
@@ -252,6 +256,7 @@ class Conversation:
         frames = {mic: bytearray(), filtered: bytearray()}
         opened = self.activity = time.monotonic()
         last_audio = dict.fromkeys(frames, opened)
+        recent = deque(maxlen=15 * 16000 // 512)
         peak = 2048
         reply = ''
         check = 0.
@@ -261,7 +266,7 @@ class Conversation:
                                             and now - self.activity > 35):
                 self.notify('timeout')
                 return
-            if now - check > .6:
+            if now - check > .8:
                 check = now
                 if sensor:
                     near = int(sensor.read_text().strip()) > 0
@@ -295,6 +300,7 @@ class Conversation:
                 self.listening = True
                 self.notify('ready')
             pcm = array.array('h', frame)
+            recent.append(pcm)
             # Bound gain to 16x, with immediate attack and slow release.
             peak = max(2048, peak * .98, max(map(abs, pcm)))
             vad.accept_waveform([v / peak for v in pcm])
@@ -306,14 +312,18 @@ class Conversation:
                     reply = self.reply if self.speaking or now < self.echo_until else ''
                     self.notify('onset')
             while not vad.empty():
-                samples = vad.front.samples
+                length = len(vad.front.samples)
                 vad.pop()
                 active = False
-                if len(samples) > 15 * 16000:
+                if length >= 14 * 16000:
                     self.notify('too_long')
                     return
                 self.notify('decoding')
-                words = transcribe(model, [0.] * 3200 + list(samples) + [0.] * 4800)
+                # Only endpoint detection uses gain. Retain the original microphone
+                # signal including the quiet lead-in and the silence used to end it.
+                chunks = list(recent)[-(length // 512 + 38):]
+                recent.clear()
+                words = transcribe(model, [v / 32768 for chunk in chunks for v in chunk])
                 if self.stopped.is_set():
                     return
                 if self.owner.input_route() != route:

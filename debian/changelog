@@ -1,3 +1,9 @@
+xr-agent-dsh (1.0.0~lumen13) unstable; urgency=medium
+
+  * Decode the original microphone signal with a bounded speech lead-in
+
+ -- openKylin XR SIG <xr@lists.openkylin.top>  Thu, 17 Dec 2026 16:23:02 +0800
+
 xr-agent-dsh (1.0.0~lumen12) unstable; urgency=medium
 
   * Preserve quiet speech between replies and bound conversation capture gain

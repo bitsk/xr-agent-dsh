@@ -97,7 +97,7 @@ broker retains it. Use the cancel action to stop the task. The companion
 displays a progress card while the capsule is open.
 
 Hold the microphone to record through PipeWire. Local recognition needs
-`pw-record`, the optional `xr-zhiwei-speech` package with sherpa-onnx
+`pw-record`, `wpctl` and the optional `xr-zhiwei-speech` package with sherpa-onnx
 and a quantized Mandarin Paraformer model. The capsule preloads it in a
 background thread when opened. Recognition runs on one CPU thread. Up to 15 seconds of mono PCM stay in memory.
 Release to append the transcript to an editable draft. Only an explicit
@@ -108,7 +108,7 @@ without opening a window or recording audio.
 
 By default dictation follows the system microphone. A board integrator can
 map a specific processed source to one calibrated physical input channel for
-push-to-talk in `/etc/xr/zhiwei-microphone.json`. Use a JSON object keyed by
+dictation and conversation in `/etc/xr/zhiwei-microphone.json`. Use a JSON object keyed by
 the default PipeWire node name. Each entry holds the physical `target`
 (an ALSA input node name) and `channel` (`FL` or `FR`). Use this only after
 testing the channels separately. This route skips playback echo processing
@@ -130,6 +130,9 @@ The assistant reads replies through a local Piper voice. Interrupt with speech
 during conversation or use 停止播报. 朗读回复 also works after a text task
 without opening the microphone. The private WebRTC echo canceller routes
 only the assistant player to its reference sink. If the graph is unavailable
-conversation stops. Calibrated channel selection is shared with dictation.
+conversation stops. Between replies, recognition uses the same unprocessed audio as dictation.
+During playback and its short tail it uses the echo-cancelled signal.
+Automatic gain is applied only to detection, with a bounded audio buffer
+for the original phrase and its quiet leading syllables.
 Homophone corrections apply only to recognized spatial phrases, before the
 reviewable draft or the next conversation turn. Keyboard input is unchanged.
