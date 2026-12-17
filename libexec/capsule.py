@@ -38,6 +38,35 @@ def can_listen():
             and importlib.util.find_spec('sherpa_onnx') is not None and shutil.which('pw-record') is not None)
 
 
+def microphone():
+    """Select a calibrated physical channel only for its configured default source."""
+    try:
+        routes = json.loads(Path('/etc/xr/zhiwei-microphone.json').read_text())
+    except FileNotFoundError:
+        return []
+
+    def wpctl(command):
+        out = subprocess.run(['wpctl', command, '@DEFAULT_AUDIO_SOURCE@'], check=True,
+                             text=True, capture_output=True, timeout=1,
+                             env=dict(os.environ, LC_ALL='C'))
+        return out.stdout
+
+    for line in wpctl('inspect').splitlines():
+        name, _, value = line.lstrip(' *').partition(' = ')
+        if name == 'node.name':
+            route = routes.get(value.strip('"'))
+            if route is None:
+                return []
+            target, channel = route['target'], route['channel']
+            if not target.startswith('alsa_input.') or channel not in ('FL', 'FR'):
+                raise ValueError('invalid physical capture route')
+            if '[MUTED]' in wpctl('get-volume'):
+                raise PermissionError('default microphone muted')
+            return ['--target', target, '--channel-map=' + channel,
+                    '--properties', '{ node.dont-fallback = true node.dont-reconnect = true }']
+    raise ValueError('no default microphone')
+
+
 def load_recognizer(model):
     try:
         import sherpa_onnx
@@ -344,10 +373,14 @@ class Capsule:
             return
         try:
             self.prepare_voice()
-            proc = subprocess.Popen(['pw-record', '--raw', '--rate=16000', '--channels=1', '--format=s16', '-'],
+            route = microphone()
+            proc = subprocess.Popen(['pw-record', *route, '--raw', '--rate=16000', '--channels=1', '--format=s16', '-'],
                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        except (ImportError, OSError):
-            self.message('语音输入暂不可用，请使用文字。', None)
+        except PermissionError:
+            self.message('麦克风已静音，请检查系统输入。', None)
+            return
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+            self.message('请检查麦克风与录音通道。', None)
             return
         self.discard_voice = False
         self.recorder = proc
@@ -366,6 +399,14 @@ class Capsule:
                 if self.discard_voice or self.closed or not pcm:
                     GLib.idle_add(self.recognized, '')
                     return
+                if route:
+                    try:
+                        unchanged = microphone() == route
+                    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.SubprocessError):
+                        unchanged = False
+                    if not unchanged:
+                        GLib.idle_add(self.recognized, '')
+                        return
                 # Prewarm on capsule open. Never wait for the model on the UI thread.
                 model = self.voice_model.result(timeout=30)
                 if self.discard_voice or self.closed:

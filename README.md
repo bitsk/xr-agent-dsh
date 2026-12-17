@@ -105,3 +105,13 @@ send submits the text. Losing capture discards the recording. Missing
 speech components leave text and chips available.
 `xr-zhiwei --status` reports capability and current listening/working state
 without opening a window or recording audio.
+
+By default dictation follows the system microphone. A board integrator can
+map a specific processed source to one calibrated physical input channel for
+push-to-talk in `/etc/xr/zhiwei-microphone.json`. Use a JSON object keyed by
+the default PipeWire node name. Each entry holds the physical `target`
+(an ALSA input node name) and `channel` (`FL` or `FR`). Use this only after
+testing the channels separately. This route skips playback echo processing
+for dictation, so keep other media quiet. The capsule checks the default
+source and mute state before capture and before decoding. Other default
+sources continue to use their own routing. No global audio state changes.
