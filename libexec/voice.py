@@ -27,7 +27,7 @@ THEMES = {
 }
 THEME_NAMES = {word: theme for theme, choices in THEMES.items() for word in choices.split('|')}
 THEME = re.compile('(' + '|'.join(THEME_NAMES) + ')(天象|天下|天向|天享|天相|天空|主题|场景)')
-NAME = r'(?:之微|之维|之为|之卫|知为|知维|知威|知薇|智微|志微|只为|职位)'
+NAME = r'(?:之微|之维|之为|之卫|知为|知维|知威|知薇|智微|志微)'
 
 
 def spatial_text(text):
@@ -41,7 +41,7 @@ def spatial_text(text):
     def theme(match):
         prefix = text[:match.start()]
         suffix = match[2]
-        if suffix not in ('天象', '主题', '场景') and not re.search(
+        if suffix != '天象' and not (match[1] in THEMES and suffix in ('主题', '场景')) and not re.search(
                 r'(切换|换|改|调|打开|启用|设置|显示|选择|使用)(?:到|成|为|一下)?$', prefix):
             return match[0]
         return THEME_NAMES[match[1]] + (suffix if suffix in ('主题', '场景') else '天象')
@@ -158,11 +158,12 @@ class Conversation:
         self.listening = False
         self.history = []
         self.prompt = self.pending = self.reply = ''
-        self.echo_until = 0.
+        self.echo_until = self.tail_until = 0.
         self.speaking = False
 
     def start(self, route):
-        threading.Thread(target=self.run, args=(route,), daemon=True).start()
+        self.thread = threading.Thread(target=self.run, args=(route,), daemon=True)
+        self.thread.start()
 
     def stop(self):
         self.stopped.set()
@@ -192,7 +193,7 @@ class Conversation:
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def run(self, route):
-        graph = mic = None
+        graph = mic = filtered = None
         try:
             import sherpa_onnx
             model = self.owner.voice_model.result(timeout=30)
@@ -201,9 +202,9 @@ class Conversation:
             cfg = sherpa_onnx.VadModelConfig()
             cfg.silero_vad.model = str(RESOURCES / 'silero_vad.onnx')
             cfg.silero_vad.min_silence_duration = .62
-            cfg.silero_vad.min_speech_duration = .20
+            cfg.silero_vad.min_speech_duration = .16
             cfg.silero_vad.max_speech_duration = 14
-            cfg.silero_vad.threshold = .50
+            cfg.silero_vad.threshold = .32
             vad = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=18)
             graph = self.graph(route)
             for _ in range(15):
@@ -215,17 +216,23 @@ class Conversation:
                     break
             else:
                 raise RuntimeError('AEC nodes unavailable')
-            mic = subprocess.Popen(['pw-record', '--target', self.source, '--properties',
-                                    '{ node.dont-fallback = true node.dont-reconnect = true }',
-                                    '--raw', '--rate=16000', '--channels=1', '--format=s16', '-'],
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
-            self.listen(mic, graph, model, vad, route)
+            def capture(name, channel=None):
+                mapping = [channel] if channel else []
+                return subprocess.Popen(['pw-record', '--target', name, *mapping, '--properties',
+                                         '{ node.dont-fallback = true node.dont-reconnect = true }',
+                                         '--raw', '--rate=16000', '--channels=1', '--format=s16', '-'],
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0)
+
+            calibrated, default = route
+            mic = capture(calibrated[1], calibrated[2]) if calibrated else capture(default)
+            filtered = capture(self.source)
+            self.listen(mic.stdout, filtered.stdout, graph, model, vad, route)
         except (OSError, ValueError, ImportError, RuntimeError, AttributeError, KeyError,
                 TypeError, subprocess.SubprocessError) as error:
             print('ZHIWEI_DIALOG failure=' + type(error).__name__, file=sys.stderr)
             self.notify('error')
         finally:
-            for proc in (mic, graph):
+            for proc in (mic, filtered, graph):
                 if proc:
                     proc.terminate()
                     try:
@@ -233,15 +240,20 @@ class Conversation:
                     except subprocess.TimeoutExpired:
                         proc.kill()
                         proc.wait()
-            if mic:
-                mic.stdout.close()
+                    if proc.stdout:
+                        proc.stdout.close()
 
-    def listen(self, mic, graph, model, vad, route):
+    def listen(self, mic, filtered, graph, model, vad, route):
         sensor = next(Path('/sys/bus/iio/devices').glob('*/in_proximity0_near_raw'), None)
         worn = False
         active = False
-        frame = bytearray()
-        self.activity = last_audio = time.monotonic()
+        # Keep both taps on the same PipeWire device clock. WebRTC suppresses
+        # quiet syllables on these mics, so use its output only during playback.
+        frames = {mic: bytearray(), filtered: bytearray()}
+        opened = self.activity = time.monotonic()
+        last_audio = dict.fromkeys(frames, opened)
+        peak = 2048
+        reply = ''
         check = 0.
         while not self.stopped.is_set():
             now = time.monotonic()
@@ -257,29 +269,41 @@ class Conversation:
                         self.notify('removed')
                         return
                     worn = near
-                if graph.poll() is not None or mic.poll() is not None or now - last_audio > 4:
+                if graph.poll() is not None or now - min(last_audio.values()) > 4:
                     raise RuntimeError('audio lost')
                 if self.owner.input_route() != route:
                     self.notify('muted')
                     return
-            if not select.select([mic.stdout], [], [], .10)[0]:
-                continue
-            data = mic.stdout.read(1024 - len(frame))
-            if not data:
-                raise RuntimeError('capture ended')
-            frame.extend(data)
+            source = filtered if self.speaking or now < self.tail_until else mic
+            for stream in select.select(list(frames), [], [], .10)[0]:
+                frame = frames[stream]
+                data = stream.read(1024 - len(frame))
+                if not data:
+                    raise RuntimeError('capture ended')
+                last_audio[stream] = now
+                if stream is source:
+                    frame.extend(data)
+                else:
+                    frame.clear()
+            frame = frames[source]
             if len(frame) < 1024:
                 continue
-            last_audio = now
             if not self.listening:
+                if min(last_audio.values()) == opened:
+                    frame.clear()
+                    continue
                 self.listening = True
                 self.notify('ready')
-            vad.accept_waveform([v / 32768 for v in array.array('h', frame)])
+            pcm = array.array('h', frame)
+            # Bound gain to 16x, with immediate attack and slow release.
+            peak = max(2048, peak * .98, max(map(abs, pcm)))
+            vad.accept_waveform([v / peak for v in pcm])
             frame.clear()
             if vad.is_speech_detected():
                 self.activity = now
                 if not active:
                     active = True
+                    reply = self.reply if self.speaking or now < self.echo_until else ''
                     self.notify('onset')
             while not vad.empty():
                 samples = vad.front.samples
@@ -288,9 +312,8 @@ class Conversation:
                 if len(samples) > 15 * 16000:
                     self.notify('too_long')
                     return
-                reply = self.reply if self.speaking or now < self.echo_until else ''
                 self.notify('decoding')
-                words = transcribe(model, samples)
+                words = transcribe(model, [0.] * 3200 + list(samples) + [0.] * 4800)
                 if self.stopped.is_set():
                     return
                 if self.owner.input_route() != route:

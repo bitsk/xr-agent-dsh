@@ -1,3 +1,9 @@
+xr-agent-dsh (1.0.0~lumen12) unstable; urgency=medium
+
+  * Preserve quiet speech between replies and bound conversation capture gain
+
+ -- openKylin XR SIG <xr@lists.openkylin.top>  Thu, 17 Dec 2026 16:13:40 +0800
+
 xr-agent-dsh (1.0.0~lumen11) unstable; urgency=medium
 
   * Add contextual Mandarin terms, hands-free turns and interruptible local speech

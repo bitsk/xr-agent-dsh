@@ -315,6 +315,7 @@ class Capsule:
             self.playback.stop()
             self.playback = None
             if self.dialog:
+                self.dialog.tail_until = time.monotonic() + .35
                 self.dialog.echo_until = time.monotonic() + 2
                 self.dialog.speaking = False
                 self.dialog.activity = time.monotonic()
@@ -440,6 +441,8 @@ class Capsule:
         self.publish()
 
     def ime_signal(self,proxy,sender,signal,args):
+        if self.dialog:
+            return
         values=args.unpack()
         if signal=='CommitString':
             self.entry=(self.entry+values[0])[:1500]
@@ -664,6 +667,8 @@ class Capsule:
                     self.dialog.stop()
                 self.stop_playback()
                 self.record_stop()
+                if self.dialog:
+                    self.dialog.thread.join(timeout=2)
                 self.aura.close()
                 self.view.stdin.close()
                 self.view.wait()
