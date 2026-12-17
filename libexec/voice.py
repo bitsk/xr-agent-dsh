@@ -209,10 +209,9 @@ class Conversation:
             cfg.silero_vad.max_speech_duration = 14
             cfg.silero_vad.threshold = .32
             vad = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=18)
-            # A brief residual from the loudspeaker can look like a syllable.
-            # Require sustained speech to interrupt, without delaying normal turns.
-            cfg.silero_vad.min_speech_duration = .32
-            cfg.silero_vad.threshold = .42
+            # WebRTC also attenuates near-end speech during double talk. Keep
+            # this detector independent and reject ambiguous fragments below.
+            cfg.silero_vad.threshold = .22
             interrupt = sherpa_onnx.VoiceActivityDetector(cfg, buffer_size_in_seconds=18)
             graph = self.graph(route)
             for _ in range(15):
@@ -263,7 +262,7 @@ class Conversation:
         opened = self.activity = time.monotonic()
         last_audio = dict.fromkeys(frames, opened)
         recent = deque(maxlen=15 * 16000 // 512)
-        peak = 2048
+        peak = 256
         reply = ''
         check = 0.
         while not self.stopped.is_set():
@@ -291,7 +290,7 @@ class Conversation:
                 vad.reset()
                 vad = detector
                 recent.clear()
-                peak = 2048
+                peak = 256
             for stream in select.select(list(frames), [], [], .10)[0]:
                 frame = frames[stream]
                 data = stream.read(1024 - len(frame))
@@ -313,8 +312,10 @@ class Conversation:
                 self.notify('ready')
             pcm = array.array('h', frame)
             recent.append(pcm)
-            # Bound gain to 16x, with immediate attack and slow release.
-            peak = max(2048, peak * .98, max(map(abs, pcm)))
+            # A distant voice on the calibrated channel may only peak at 130
+            # in signed 16-bit PCM. Limit amplification of playback residuals.
+            floor = 2048 if source is filtered else 256
+            peak = max(floor, peak * .98, max(map(abs, pcm)))
             vad.accept_waveform([v / peak for v in pcm])
             frame.clear()
             if vad.is_speech_detected():
