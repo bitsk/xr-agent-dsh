@@ -76,10 +76,12 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
         )
         .parent(PANEL),
     );
-    s.push(Widget::text("title", [70., 8., 96., 52.], "知微", "text.primary").parent(PANEL));
+    s.push(Widget::text("title", [67., 8., 60., 52.], "知微", "text.primary").parent(PANEL));
     let listening = state["listening"] == true;
     let busy = state["working"] == true;
-    let status = if listening {
+    let dialog = state["conversation"] == true;
+    let speaking = state["speaking"] == true;
+    let status = if listening && !dialog {
         "聆听中"
     } else {
         state["label"].as_str().unwrap_or("待命中")
@@ -87,14 +89,57 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
     s.push(
         Widget::card(
             "status",
-            [166., 15., 172., 38.],
+            [126., 15., 122., 38.],
             if busy { "dock.pill-on" } else { "dock.pill" },
         )
         .parent(PANEL),
     );
     s.push(
-        Widget::text("status-text", [0., 0., 172., 38.], status, "label.center").parent("status"),
+        Widget::text("status-text", [0., 0., 122., 38.], status, "label.center").parent("status"),
     );
+    let clean = state["entry"].as_str().is_none_or(str::is_empty)
+        && state["preedit"].as_str().is_none_or(str::is_empty);
+    if state["dialog_available"] == true {
+        let label = if dialog {
+            "结束对话"
+        } else if state["confirming"] == true {
+            "确认开麦"
+        } else {
+            "连续对话"
+        };
+        s.push(
+            Widget::button(
+                "dialog",
+                [256., 7., 142., 52.],
+                label,
+                "dialog",
+                if dialog || state["confirming"] == true {
+                    "button.primary"
+                } else {
+                    "dock.pill"
+                },
+            )
+            .enabled(dialog || (!busy && clean))
+            .parent(PANEL),
+        );
+    }
+    if page == 0 && (speaking || state["readable"] == true) {
+        s.push(
+            Widget::button(
+                "read",
+                [406., 7., 150., 52.],
+                if speaking {
+                    "停止播报"
+                } else {
+                    "朗读回复"
+                },
+                "read",
+                "dock.pill",
+            )
+            .enabled(!busy || speaking)
+            .parent(PANEL),
+        );
+    }
     controls::icon_button(
         &mut s,
         PANEL,
@@ -162,7 +207,7 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
                 "dock.pill",
             )
             .with_icon(icon)
-            .enabled(!busy)
+            .enabled(!busy && !dialog)
             .parent(PANEL),
         );
     }
@@ -192,11 +237,11 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
         } else {
             "entry"
         },
-        !busy || listening,
+        !dialog && (!busy || listening),
     );
     s.push(
         Widget::button("entry", [64., 4., 462., 52.], "", "entry", "dock.pill")
-            .enabled(!busy)
+            .enabled(!busy && !dialog)
             .parent("input-tray"),
     );
     let draft = format!(
@@ -205,7 +250,13 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
         state["preedit"].as_str().unwrap_or("")
     );
     let parts = lines(&draft, 51);
-    let text = if draft.is_empty() {
+    let text = if dialog {
+        if speaking {
+            "开麦中 · 直接说话可打断"
+        } else {
+            "开麦中 · 停顿后自动发送文字"
+        }
+    } else if draft.is_empty() {
         if state["speech"] == true {
             "输入空间指令…"
         } else {
@@ -230,7 +281,7 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
         } else {
             "send"
         },
-        state["cancellable"] == true || !busy && !draft.trim().is_empty(),
+        state["cancellable"] == true || !dialog && !busy && !draft.trim().is_empty(),
     );
     s
 }
@@ -425,6 +476,20 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dialog_keeps_stop_controls_while_listening() {
+        let state = json!({"conversation":true,"speaking":true,"listening":true,
+                           "speech":true,"dialog_available":true,"entry":"draft"});
+        let scene = model(&state, 0, false);
+        let get = |id: &str| scene.widgets.iter().find(|w| w.id == id).unwrap();
+        for id in ["entry", "voice", "send", "chip-0"] {
+            assert!(!get(id).enabled);
+        }
+        assert!(get("dialog").enabled && get("read").enabled);
+        assert_eq!(get("dialog").text, "结束对话");
+        assert_eq!(get("read").text, "停止播报");
+    }
+
     #[test]
     fn capsule_uses_readable_pages_and_captured_actions() {
         let ready = json!({"summary":"晴".repeat(100),"entry":"测试","speech":false});

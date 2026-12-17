@@ -101,7 +101,7 @@ Hold the microphone to record through PipeWire. Local recognition needs
 and a quantized Mandarin Paraformer model. The capsule preloads it in a
 background thread when opened. Recognition runs on one CPU thread. Up to 15 seconds of mono PCM stay in memory.
 Release to append the transcript to an editable draft. Only an explicit
-send submits the text. Losing capture discards the recording. Missing
+send submits this draft. Losing capture discards the recording. Missing
 speech components leave text and chips available.
 `xr-zhiwei --status` reports capability and current listening/working state
 without opening a window or recording audio.
@@ -115,3 +115,21 @@ testing the channels separately. This route skips playback echo processing
 for dictation, so keep other media quiet. The capsule checks the default
 source and mute state before capture and before decoding. Other default
 sources continue to use their own routing. No global audio state changes.
+
+### Continuous conversation
+
+With the optional `xr-zhiwei-dialog` package, press 连续对话 and confirm
+确认开麦 to submit transcribed phrases automatically. Speech is segmented
+locally by Silero VAD. The capsule keeps two exchanges in memory for follow-up
+questions, with no audio saved. Close the capsule, press 结束对话 or say
+“结束对话” to stop listening. Thirty-five idle seconds, five minutes per session
+and a detected worn-to-removed transition also end capture. Sensitive commands
+require review, and voice cannot grant a Trusted Gate approval.
+
+The assistant reads replies through a local Piper voice. Interrupt with speech
+during conversation or use 停止播报. 朗读回复 also works after a text task
+without opening the microphone. The private WebRTC echo canceller routes
+only the assistant player to its reference sink. If the graph is unavailable
+conversation stops. Calibrated channel selection is shared with dictation.
+Homophone corrections apply only to recognized spatial phrases, before the
+reviewable draft or the next conversation turn. Keyboard input is unchanged.

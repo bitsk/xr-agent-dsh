@@ -9,6 +9,6 @@ Rules-Requires-Root: no
 Package: xr-agent-dsh
 Architecture: any
 Depends: ${misc:Depends}, xr-lumen-session (>= 0.3.42+lumen15), nodejs (>= 22), xr-synapse, python3-gi, ${shlibs:Depends}, xr-spatial-style-ukui (>= 0.2.6+xr2+lumen3), xr-agxrui-bridge
-Suggests: xr-zhiwei-speech (>= 2.0.4-1)
+Suggests: xr-zhiwei-speech (>= 2.0.4-1), xr-zhiwei-dialog (>= 1.0-2)
 Description: Managed Lumen spatial DSH profile and Cordis plugins
  Provides the xros profile and five typed plugins for the DSH runtime.

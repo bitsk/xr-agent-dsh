@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from gi.repository import GLib, Gio
+import voice
 
 MODEL = Path('/usr/share/xr-zhiwei-speech')
 CHIPS = (
@@ -85,7 +86,7 @@ def current_status():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 saved = json.loads((runtime() / 'xr-zhiwei.json').read_text())
-                for key in ('listening', 'working'):
+                for key in ('listening', 'working', 'conversation', 'speaking'):
                     state[key] = saved.get(key) is True
     except (OSError, ValueError, KeyError):
         pass
@@ -186,6 +187,10 @@ class Capsule:
         self.stage = 0
         self.label = '待命中'
         self.speech = can_listen()
+        self.playback = self.dialog = self.confirm = self.turn = None
+        self.answer = ''
+        self.conversation_available = self.speech and voice.can_converse()
+        self.tts = voice.can_speak()
         self.discard_voice = False
 
     def publish(self):
@@ -193,11 +198,13 @@ class Capsule:
             return
         if self.summary.startswith('核对后发送 · '):
             self.summary = ('核对后发送 · ' + self.entry) if self.entry else READY
-        state = dict(listening=self.recorder is not None, working=self.busy)
+        state = dict(listening=self.recorder is not None or bool(self.dialog and self.dialog.listening),
+                     working=self.busy, conversation=bool(self.dialog), speaking=bool(self.playback))
         tmp = runtime() / 'xr-zhiwei.new'
         tmp.write_text(json.dumps(state))
         tmp.replace(runtime() / 'xr-zhiwei.json')
-        print(json.dumps(dict(**state, speech=self.speech, entry=self.entry, preedit=self.preedit,
+        print(json.dumps(dict(**state, speech=self.speech, dialog_available=self.conversation_available,
+              confirming=bool(self.confirm), readable=self.tts and bool(self.answer), entry=self.entry, preedit=self.preedit,
               summary=self.summary, stage=self.stage, label=self.label, cancellable=bool(self.task_id)),ensure_ascii=False),
               file=self.view.stdin, flush=True)
 
@@ -212,9 +219,147 @@ class Capsule:
             self.publish()
         return False
 
+    def input_route(self):
+        try:
+            volume = subprocess.check_output(['wpctl', 'get-volume', '@DEFAULT_AUDIO_SOURCE@'],
+                                             env=dict(os.environ, LC_ALL='C'), text=True, timeout=1)
+            if '[MUTED]' not in volume:
+                return microphone(), voice.default_node('@DEFAULT_AUDIO_SOURCE@')
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, AttributeError, KeyError):
+            return None
+        return None
+
+    def talk(self):
+        if self.dialog:
+            self.end_dialog('连续对话已结束。')
+            return
+        if self.busy or self.entry or self.preedit or not self.speech or not voice.can_converse():
+            return
+        if not self.confirm:
+            self.stop_playback()
+            self.confirm = GLib.timeout_add_seconds(10, self.dismiss)
+            self.previous = self.summary
+            self.message('将持续开麦，停顿后自动发送文字给当前模型并朗读回复。再次点按确认，静默 35 秒自动结束。', None)
+            return
+        self.dismiss()
+        route = self.input_route()
+        if route is None:
+            self.message('请检查系统麦克风与静音设置。', None)
+            return
+        self.prepare_voice()
+        self.dialog = voice.Conversation(self)
+        self.label = '准备中'
+        self.message('正在准备离线语音和回声消除…', 1)
+        self.dialog.start(route)
+
+    def dismiss(self):
+        if self.confirm:
+            GLib.source_remove(self.confirm)
+            self.confirm = None
+            self.message(self.previous, None)
+        return False
+
+    def end_dialog(self, reason):
+        if self.dialog:
+            self.dialog.stop()
+            self.dialog = None
+        self.stop_playback()
+        self.label = '执行中' if self.busy else '待命中'
+        self.message(reason, None)
+
+    def voice_event(self, dialog, event, words):
+        if self.closed or dialog is not self.dialog:
+            return False
+        ended = {
+            'error': '连续语音服务不可用，请检查麦克风、音频服务和模型。',
+            'muted': '输入源已更改或静音，已关闭对话。',
+            'removed': '已摘下头显，连续对话已结束。',
+            'timeout': '连续对话已超时，麦克风已关闭。',
+            'too_long': '单次语音过长，已停止对话，请分段说话。',
+        }
+        if event in ended:
+            self.end_dialog(ended[event])
+        elif event == 'ready' and not self.busy:
+            self.label = '连续聆听'
+            self.message('请说话，停顿后自动发送。说“结束对话”即可关麦。', None)
+        elif event == 'onset':
+            self.stop_playback()
+            self.label = '正在听'
+            self.publish()
+        elif event == 'decoding':
+            self.label = '本机识别'
+            self.publish()
+        elif event == 'words':
+            self.stop_playback()
+            command = words.strip(' ，。！？.!?')
+            if command in ('结束对话', '退出对话', '关闭麦克风', '停止对话', '结束连续对话', '停止聆听'):
+                self.end_dialog('连续对话已结束。')
+            elif command in ('停止', '停一下', '请停一下', '停止播放', '停止朗读', '停止播报', '别说了'):
+                dialog.pending = ''
+                self.label = '连续聆听'
+                self.message('已停播。继续说话，或说“结束对话”。', None)
+            elif voice.needs_review(command):
+                self.end_dialog('此操作需要核对。已关麦，请检查草稿后手动发送。')
+                self.entry = words
+                self.publish()
+            elif self.busy:
+                dialog.pending = words
+                self.label = '等待下一轮'
+                self.publish()
+            else:
+                self.send(words)
+        return False
+
+    def stop_playback(self):
+        if self.playback:
+            self.playback.stop()
+            self.playback = None
+            if self.dialog:
+                self.dialog.echo_until = time.monotonic() + 2
+                self.dialog.speaking = False
+                self.dialog.activity = time.monotonic()
+            self.label = '连续聆听' if self.dialog else '待命中'
+            self.publish()
+
+    def spoken(self, playback, ok):
+        if playback is self.playback and not self.closed:
+            self.stop_playback()
+            if not ok:
+                self.label = '播报失败'
+                self.publish()
+        return False
+
+    def speak(self):
+        if not self.answer or self.busy or self.closed or not voice.can_speak():
+            return
+        self.stop_playback()
+        if self.dialog:
+            self.dialog.speaking = True
+            self.dialog.reply = self.answer
+        self.playback = voice.Playback(self.answer, self.dialog.sink if self.dialog else None, self.spoken)
+        self.label = '播报中'
+        self.publish()
+        self.playback.start()
+
     def finish(self, text, ok):
         self.busy = False
         self.task_id = None
+        self.answer = text if ok else ''
+        turn, self.turn = self.turn, None
+        if self.dialog and self.dialog is turn:
+            turn.activity = time.monotonic()
+            if not ok:
+                self.end_dialog(text + ' 连续对话已关闭。')
+                return False
+            turn.history.append({'user': turn.prompt[:220], 'assistant': text[:300]})
+            turn.history = turn.history[-2:]
+            if turn.pending:
+                pending, turn.pending = turn.pending, ''
+                self.send(pending)
+                return False
+            self.message(text, None)
+            self.speak()
+            return False
         self.label = '已完成' if ok else '指令未完成'
         self.message(text, None)
         return False
@@ -223,12 +368,18 @@ class Capsule:
         prompt = prompt.strip()
         if not prompt or len(prompt.encode()) > 6000 or self.busy or self.closed:
             return
+        self.stop_playback()
+        self.answer = ''
+        self.turn = self.dialog
         self.entry = self.preedit = ''
         if self.ime:
             self.ime.call_sync('Reset',None,0,1500,None)
         self.busy = True
         self.label = '执行中'
         self.message('正在执行 · ' + prompt[:42], 1)
+        if self.turn:
+            self.turn.prompt = prompt
+            prompt = voice.conversation_prompt(self.turn, prompt)
         self.follow(prompt)
 
     def follow(self, prompt=None):
@@ -335,6 +486,21 @@ class Capsule:
 
     def action(self,event):
         action=event['action']
+        if action == 'dialog':
+            self.talk()
+            return False
+        if self.confirm:
+            self.dismiss()
+        if action == 'read':
+            if self.playback:
+                self.stop_playback()
+            else:
+                self.speak()
+            return False
+        if action == 'voice-start':
+            self.stop_playback()
+        if self.dialog and action != 'cancel':
+            return False
         if action=='entry':
             self.focus_input()
         elif action=='keyboard':
@@ -412,10 +578,7 @@ class Capsule:
                 if self.discard_voice or self.closed:
                     GLib.idle_add(self.recognized, '')
                     return
-                stream = model.create_stream()
-                stream.accept_waveform(16000, [v / 32768 for v in array.array('h', pcm)])
-                model.decode_stream(stream)
-                words = stream.result.text.strip()
+                words = voice.transcribe(model, [v / 32768 for v in array.array('h', pcm)])
             except (ImportError, OSError, RuntimeError, ValueError, TypeError, AttributeError) as error:
                 print('ZHIWEI_ASR failure=' + type(error).__name__, file=sys.stderr)
                 GLib.idle_add(self.voice_unavailable)
@@ -497,6 +660,9 @@ class Capsule:
                 self.loop.run()
             finally:
                 self.closed=True
+                if self.dialog:
+                    self.dialog.stop()
+                self.stop_playback()
                 self.record_stop()
                 self.aura.close()
                 self.view.stdin.close()
