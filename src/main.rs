@@ -21,34 +21,18 @@ const CHIPS: [(&str, &str); 4] = [
     ("环境调节面板", "preferences-system"),
     ("系统状态自检", "ukui-xr-status-settings"),
 ];
-fn lines(text: &str, width: usize) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut line = String::new();
-    let mut used = 0;
-    for ch in text.chars() {
-        let n = if ch.is_ascii() { 1 } else { 2 };
-        if used + n > width || ch == '\n' {
-            out.push(std::mem::take(&mut line));
-            used = 0;
-        }
-        if ch != '\n' {
-            line.push(ch);
-            used += n;
-        }
-    }
-    out.push(line);
-    out
-}
-fn route(page: usize) -> xr_component_ipc::PanelRoute {
+use xr_spatial_kit::page::{self, Reader, wrap as lines};
+
+fn route(reading: bool) -> xr_component_ipc::PanelRoute {
     use xr_component_ipc::{PanelLayer, PanelRoute};
-    if page == 0 {
-        PanelRoute::new(PanelLayer::Task, &[], false)
-    } else {
-        PanelRoute::new(PanelLayer::Task, &["reply", &format!("page-{page}")], false)
-    }
+    PanelRoute::new(
+        PanelLayer::Task,
+        if reading { &["reply"] } else { &[] },
+        false,
+    )
 }
 
-fn model(state: &Value, page: usize, pulse: bool) -> Scene {
+fn model(state: &Value, reader: Option<&Reader>, pulse: bool) -> Scene {
     let logical = [640., 360.];
     let size = [0.79, 0.444375];
     let mut s = Scene::new(
@@ -62,10 +46,39 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
         Widget::horizon_panel(PANEL, logical, size, 0., -3., controls::DISTANCE_M),
         "zhiwei",
         "background",
-        route(page),
+        route(reader.is_some()),
     );
-    if page > 0 {
-        controls::back(&mut s, PANEL, "reply-back", "reply-back", [486., 0.]);
+    if let Some(reader) = reader {
+        let page = page::Page::new(logical);
+        page.header(
+            &mut s,
+            PANEL,
+            ("reply-back", "reply-back"),
+            ("title", "知微 · 回复"),
+            350.,
+        );
+        // A long reply must not hide the active microphone or speech stop controls.
+        for (active, id, x, text) in [
+            (state["conversation"] == true, "dialog", 266., "结束对话"),
+            (state["speaking"] == true, "read", 412., "停止播报"),
+        ] {
+            if active {
+                s.push(
+                    Widget::button(id, [x, 16., 136., 56.], text, id, "dock.pill-on").parent(PANEL),
+                );
+            }
+        }
+        controls::icon_button(
+            &mut s,
+            PANEL,
+            "close",
+            [560., 16., 56., 56.],
+            "ukui-xr-close",
+            "close",
+            true,
+        );
+        reader.draw(&mut s, PANEL, page, "reply", "line");
+        return s;
     }
     s.push(
         Widget::icon(
@@ -123,7 +136,7 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
             .parent(PANEL),
         );
     }
-    if page == 0 && (speaking || state["readable"] == true) {
+    if speaking || state["readable"] == true {
         s.push(
             Widget::button(
                 "read",
@@ -149,26 +162,20 @@ fn model(state: &Value, page: usize, pulse: bool) -> Scene {
         "close",
         true,
     );
-    let reply = lines(state["summary"].as_str().unwrap_or(""), 66);
-    let pages = reply.len().div_ceil(2);
+    let reply = lines(state["summary"].as_str().unwrap_or(""), 48);
     s.push(Widget::card("reply", [24., 66., 592., 76.], "tile.surface").parent(PANEL));
-    for (i, text) in reply
-        .iter()
-        .skip(page.min(pages.saturating_sub(1)) * 2)
-        .take(2)
-        .enumerate()
-    {
+    for (i, text) in reply.iter().take(2).enumerate() {
         s.push(
             Widget::text(
                 &format!("line-{i}"),
-                [16., 5. + i as f32 * 27., 530., 27.],
+                [16., 5. + i as f32 * 27., 508., 27.],
                 text,
                 "text.primary",
             )
             .parent("reply"),
         );
     }
-    if page + 1 < pages {
+    if reply.len() > 2 {
         controls::icon_button(
             &mut s,
             "reply",
@@ -336,13 +343,13 @@ fn main() -> Result<()> {
     let mut state = Value::Null;
     let mut revision = 0u64;
     let (mut dirty, mut pending, mut pulse) = (false, false, false);
-    let mut page = 0;
+    let mut reader: Option<Reader> = None;
     let mut accepted = BTreeMap::new();
     let mut widgets = BTreeMap::<String, Widget>::new();
     let mut pressed = BTreeMap::<String, InteractionState>::new();
     loop {
         if dirty && !pending {
-            let scene = model(&state, page, pulse);
+            let scene = model(&state, reader.as_ref(), pulse);
             let (ops, next) = scene.delta(&accepted);
             if !ops.is_empty() {
                 client.send("SceneTransaction",json!({"base_revision":revision.to_string(),"revision":(revision+1).to_string(),"operations":ops}),&[])?;
@@ -373,7 +380,7 @@ fn main() -> Result<()> {
             Event::End => break,
             Event::State(fresh) => {
                 if state["summary"] != fresh["summary"] {
-                    page = 0;
+                    reader = None;
                 }
                 state = fresh;
                 dirty = true;
@@ -387,11 +394,12 @@ fn main() -> Result<()> {
                     }
                     Some("Error" | "SceneRejected") => bail!("capsule scene rejected: {p}"),
                     Some("ComponentCommand")
-                        if p["panel"] == "zhiwei" && route(page).accepts(p) =>
+                        if p["panel"] == "zhiwei" && route(reader.is_some()).accepts(p) =>
                     {
                         match p["intent"].as_str() {
-                            Some("back") if page > 0 => {
-                                page -= 1;
+                            Some("back") if reader.is_some() => {
+                                reader = None;
+                                pressed.clear();
                                 dirty = true;
                             }
                             Some("hide") => break,
@@ -421,6 +429,7 @@ fn main() -> Result<()> {
                         };
                         let phase = match phase {
                             "press" => Phase::Press,
+                            "drag" => Phase::Drag,
                             "release" => Phase::Release,
                             _ => continue,
                         };
@@ -445,18 +454,26 @@ fn main() -> Result<()> {
                                     json!({"action":if interaction.pressed{"voice-start"}else{"voice-stop"}})
                                 );
                             }
+                        } else if let Some(Action::ValueChanged { action_id, value }) = action {
+                            if let Some(view) = &mut reader {
+                                dirty |= view.scroll(&action_id, Some(value));
+                            }
                         } else if let Some(Action::Activated(action)) = action {
                             match action.as_str() {
                                 "close" => break,
                                 "more" => {
                                     let summary = state["summary"].as_str().unwrap_or("");
-                                    let pages = lines(summary, 66).len().div_ceil(2);
-                                    page = (page + 1).min(pages.saturating_sub(1));
+                                    reader = Some(Reader::new(summary, 50, 5));
                                     dirty = true;
                                 }
                                 "reply-back" => {
-                                    page = page.saturating_sub(1);
+                                    reader = None;
                                     dirty = true;
+                                }
+                                page::NEXT | page::PREV => {
+                                    if let Some(view) = &mut reader {
+                                        dirty |= view.scroll(&action, None);
+                                    }
                                 }
                                 _ => println!("{}", json!({"action":action})),
                             }
@@ -480,7 +497,7 @@ mod tests {
     fn dialog_keeps_stop_controls_while_listening() {
         let state = json!({"conversation":true,"speaking":true,"listening":true,
                            "speech":true,"dialog_available":true,"entry":"draft"});
-        let scene = model(&state, 0, false);
+        let scene = model(&state, None, false);
         let get = |id: &str| scene.widgets.iter().find(|w| w.id == id).unwrap();
         for id in ["entry", "voice", "send", "chip-0"] {
             assert!(!get(id).enabled);
@@ -492,24 +509,40 @@ mod tests {
 
     #[test]
     fn capsule_uses_readable_pages_and_captured_actions() {
-        let ready = json!({"summary":"晴".repeat(100),"entry":"测试","speech":false});
-        let first = model(&ready, 0, false);
+        let ready = json!({"summary":"晴".repeat(200)+"终","entry":"测试","speech":false});
+        let first = model(&ready, None, false);
         let get = |id: &str| first.widgets.iter().find(|w| w.id == id).unwrap();
         assert_eq!(get("background").rect, [0., 0., 640., 360.]);
         assert_eq!(get("input-tray").rect[3], 60.);
         assert!(get("send").enabled);
         assert_eq!(get("more").action_id, "more");
-        assert_eq!(get("line-0").text.chars().count(), 33);
-        let next = model(&ready, 1, false);
-        assert!(!route(0).accepts(&json!({"route":route(1)})));
-        assert!(!route(2).accepts(&json!({"route":route(1)})));
-        assert!(next.widgets.iter().any(|w| w.action_id == "reply-back"));
-        assert!(!next.widgets.iter().any(|w| w.action_id == "more"));
-        assert_eq!(
-            next.widgets.iter().find(|w| w.id == "line-1").unwrap().text,
-            "晴"
+        assert_eq!(get("line-0").text.chars().count(), 24);
+        let mut reader = Reader::new(ready["summary"].as_str().unwrap(), 50, 5);
+        let next = model(&ready, Some(&reader), false);
+        assert!(!route(false).accepts(&json!({"route":route(true)})));
+        assert!(!route(true).accepts(&json!({"route":route(false)})));
+        assert_eq!(route(true).path, ["reply"]);
+        assert!(
+            next.widgets
+                .iter()
+                .any(|w| w.action_id == "reply-back" && w.rect[0] == 24.)
         );
-        let active = model(&json!({"working":true,"listening":true}), 0, true);
+        assert!(!next.widgets.iter().any(|w| w.action_id == "more"));
+        assert!(reader.scroll(page::SEEK, Some(900.)));
+        let end = model(&ready, Some(&reader), false);
+        assert_eq!(
+            end.widgets.iter().find(|w| w.id == "line-4").unwrap().text,
+            "终"
+        );
+        let talking = model(
+            &json!({"conversation":true,"speaking":true}),
+            Some(&reader),
+            false,
+        );
+        for id in ["dialog", "read"] {
+            assert!(talking.widgets.iter().any(|w| w.id == id && w.enabled));
+        }
+        let active = model(&json!({"working":true,"listening":true}), None, true);
         assert!(
             active
                 .widgets
