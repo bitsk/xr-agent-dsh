@@ -30,6 +30,19 @@ THEME_NAMES = {word: theme for theme, choices in THEMES.items() for word in choi
 THEME = re.compile('(' + '|'.join(THEME_NAMES) + ')(天象|天下|天向|天享|天相|天空|主题|场景)')
 NAME = r'(?:之微|之维|之为|之卫|知为|知维|知威|知薇|智微|志微|声微)'
 
+# The small Mandarin recognizer can miss several syllables in one short
+# request. Only resolve those combinations in a whole spoken switch command.
+SPOKEN_SKIES = {
+    '星野': r'[星新心兴信姓性行][野也夜业爷叶]',
+    '晴空': r'[晴青清情庆][空控孔]',
+    '流霞': r'[流刘留游][霞侠下夏峡]',
+}
+SPOKEN_SWITCH = re.compile(
+    r'(?:你好[，,]?)?(?:知微[，,]?)?请?(?:帮我|给我)?(?:把|将)?(?P<topic>天[象相祥]|主题|场景)?'
+    r'(?:切[换缓还幻]|先换)(?:一下)?[到倒道刀导成为]?'
+    r'(?P<sky>..)(?P<suffix>[天添偏骗][象相向想享下祥像]|[主住]题|场景)?[吧。!！]*'
+)
+
 
 def spatial_text(text):
     """Bias homophones only inside spatial phrases, never in typed input."""
@@ -39,6 +52,12 @@ def spatial_text(text):
     text = re.sub(r'(打开|连接|启动|关闭)(?:灵溪|灵西|零系|灵犀)(?=跨端|投屏|连接|面板)', r'\1灵犀', text)
     text = re.sub(r'(灵犀|灵溪|灵西)跨(?:段|断|端)', '灵犀跨端', text)
     text = re.sub(r'^(打开|启动|连接)联系客端$', r'\1灵犀跨端', text)
+
+    switch = SPOKEN_SWITCH.fullmatch(text)
+    if switch and (switch['topic'] or switch['suffix']):
+        for name, syllables in SPOKEN_SKIES.items():
+            if re.fullmatch(syllables, switch['sky']):
+                return '切换到' + name + '天象'
 
     def theme(match):
         prefix = text[:match.start()]
